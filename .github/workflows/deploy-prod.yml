@@ -1,0 +1,129 @@
+# Every push to main (i.e. every merged PR): checks → staged prod deploy → smoke test the new
+# deployment → promote it to the production domain → smoke test the live site. If the live smoke
+# test fails, roll back to the previous production deployment and open an issue.
+name: deploy-prod
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force_smoke_failure:
+        description: "Drill: make the live smoke test fail, to exercise the rollback"
+        type: boolean
+        default: false
+
+# One production deploy at a time, and never cancel one halfway.
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+
+  deploy:
+    name: Deploy production
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Add required reviewers to this environment in GitHub for a manual approval gate.
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_URL }}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm install --global vercel@latest
+
+      - name: Remember the current production deployment
+        id: previous
+        run: |
+          # VERCEL_ORG_ID is a team id (team_…) for team projects, or your user id for personal ones.
+          team=""; case "$VERCEL_ORG_ID" in team_*) team="&teamId=$VERCEL_ORG_ID";; esac
+          prev=$(curl -fsS -H "Authorization: Bearer $VERCEL_TOKEN" \
+            "https://api.vercel.com/v6/deployments?projectId=$VERCEL_PROJECT_ID$team&target=production&state=READY&limit=1" \
+            | jq -r '.deployments[0].url // empty')
+          echo "Current production deployment: ${prev:-none}"
+          echo "url=${prev:+https://$prev}" >> "$GITHUB_OUTPUT"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+      - run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+      - run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+      # --skip-domain builds a production deployment without pointing the domain at it yet.
+      - name: Deploy (not yet live)
+        id: deploy
+        run: |
+          url=$(vercel deploy --prebuilt --prod --skip-domain --token=${{ secrets.VERCEL_TOKEN }})
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test the new deployment
+        run: npx playwright test --grep @smoke
+        env:
+          BASE_URL: ${{ steps.deploy.outputs.url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+
+      - name: Promote to production
+        id: promote
+        run: vercel promote "${{ steps.deploy.outputs.url }}" --yes --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Smoke test the live site
+        id: live
+        run: |
+          if [ "$FORCE_FAIL" = "true" ]; then echo "Rollback drill: failing on purpose"; exit 1; fi
+          npx playwright test --grep @smoke
+        env:
+          BASE_URL: ${{ vars.PRODUCTION_URL }}
+          FORCE_FAIL: ${{ inputs.force_smoke_failure }}
+
+      - name: Roll back
+        if: failure() && steps.promote.outcome == 'success' && steps.previous.outputs.url != ''
+        run: vercel rollback "${{ steps.previous.outputs.url }}" --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Open an issue
+        if: failure()
+        run: |
+          if [ "$PROMOTED" = "success" ]; then
+            what="The live smoke test failed after promoting, so production was rolled back to $PREVIOUS."
+          else
+            what="The deploy failed before going live. Production was not changed."
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "Production deploy failed: ${GITHUB_SHA::7}" \
+            --body "$what
+
+          Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          Commit: $GITHUB_SHA
+          Failed deployment: $NEW_URL
+
+          The Playwright report is attached to the run. After fixing, the next push to main promotes normally."
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROMOTED: ${{ steps.promote.outcome }}
+          PREVIOUS: ${{ steps.previous.outputs.url }}
+          NEW_URL: ${{ steps.deploy.outputs.url }}
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report-prod
+          path: playwright-report/
+          retention-days: 30
