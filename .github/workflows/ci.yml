@@ -161,21 +161,36 @@ jobs:
 
   # Turns on GitHub auto-merge, so the PR squashes into main once every required check passes.
   # Add the label "no-automerge" to a PR to merge it by hand instead.
+  #
+  # Two safeguards:
+  # - It only turns on when main has required status checks. Without them GitHub merges at once,
+  #   before any check has finished.
+  # - It uses AUTOMERGE_TOKEN (a personal access token), not GITHUB_TOKEN. A merge made with
+  #   GITHUB_TOKEN doesn't start other workflows, so deploy-prod would never run.
   automerge:
     name: Enable auto-merge
     if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
     steps:
-      - if: "!contains(github.event.pull_request.labels.*.name, 'no-automerge')"
-        run: gh pr merge --auto --squash "$PR" --repo "$GITHUB_REPOSITORY"
+      - name: Enable or disable auto-merge
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.AUTOMERGE_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
-      - if: contains(github.event.pull_request.labels.*.name, 'no-automerge')
-        run: gh pr merge --disable-auto "$PR" --repo "$GITHUB_REPOSITORY" || true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR: ${{ github.event.pull_request.number }}
+          OPT_OUT: ${{ contains(github.event.pull_request.labels.*.name, 'no-automerge') }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::Auto-merge is off: add an AUTOMERGE_TOKEN secret to turn it on (see docs/CI-CD.md)."
+            exit 0
+          fi
+          if [ "$OPT_OUT" = "true" ]; then
+            gh pr merge --disable-auto "$PR" --repo "$GITHUB_REPOSITORY" || true
+            exit 0
+          fi
+          # Required checks can come from a ruleset or from classic branch protection.
+          ruleset=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" --jq '[.[] | select(.type == "required_status_checks")] | length' 2>/dev/null || echo 0)
+          classic=$(gh api "repos/$GITHUB_REPOSITORY/branches/main/protection/required_status_checks" --jq '(.contexts + [.checks[]?.context]) | length' 2>/dev/null || echo 0)
+          if [ "${ruleset:-0}" -eq 0 ] && [ "${classic:-0}" -eq 0 ]; then
+            echo "::warning::Auto-merge not turned on: main has no required status checks, so GitHub would merge before the checks finish. Add a ruleset (see docs/CI-CD.md)."
+            exit 0
+          fi
+          gh pr merge --auto --squash "$PR" --repo "$GITHUB_REPOSITORY"
