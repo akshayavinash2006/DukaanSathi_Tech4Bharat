@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 // BASE_URL points the tests at a deployed app (the PR preview in CI, production for @smoke).
 // Without it, Playwright starts the local dev server, which runs on the in-memory demo store.
-const baseURL = process.env.BASE_URL ?? "http://localhost:3000";
+const baseURL = process.env.BASE_URL || "http://localhost:3000";
 const isCI = !!process.env.CI;
 
 export default defineConfig({

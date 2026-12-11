@@ -18,6 +18,10 @@ env:
   NEXT_TELEMETRY_DISABLED: 1
   VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
   VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+  # Vercel Deployment Protection answers 401 to anyone not signed in to Vercel, CI included, unless
+  # requests carry the "Protection Bypass for Automation" secret. Without that secret, the steps that
+  # need to reach a protected deployment are skipped or run against a local server instead.
+  HAS_BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET != '' }}
 
 jobs:
   checks:
@@ -94,7 +98,8 @@ jobs:
   e2e:
     name: End-to-end tests
     needs: deploy-preview
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.52 can't install Chromium on ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -104,9 +109,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      # Against the preview when the bypass secret is set; otherwise Playwright starts the app
+      # locally on the in-memory demo store and runs the same tests there.
       - run: npx playwright test
         env:
-          BASE_URL: ${{ needs.deploy-preview.outputs.url }}
+          BASE_URL: ${{ env.HAS_BYPASS == 'true' && needs.deploy-preview.outputs.url || '' }}
           VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -125,7 +132,12 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v4
+      - name: Skip without the bypass secret
+        if: env.HAS_BYPASS != 'true'
+        run: |
+          echo "::notice::Lighthouse skipped: the preview is behind Vercel Deployment Protection and VERCEL_AUTOMATION_BYPASS_SECRET isn't set, so it would only score Vercel's login page."
       - id: lhci
+        if: env.HAS_BYPASS == 'true'
         uses: treosh/lighthouse-ci-action@v12
         with:
           urls: |
