@@ -18,6 +18,7 @@ This is an engineering record, not legal advice. Have counsel review it before l
 | Retention limits (Rule 8) | Daily job [`/api/cron/retention`](../app/api/cron/retention/route.ts): bot logs after 395 days (Rule 8(3) asks for at least a year), bill photos after 90 days |
 | Data minimisation | Strangers messaging the demo bot are answered but their text isn't stored; porters' phone, vehicle number and UPI ID stay hidden until booked |
 | Security (s.8(5), Rule 6) | RLS on every table with no public policies, private photo bucket, scrypt passwords, httpOnly signed cookies, webhook signatures, password re-check for UPI changes and deletion |
+| Voice (notice version 2026-12-10) | Recordings are never stored: [`lib/ai/speech.ts`](../lib/ai/speech.ts) transcribes in memory and only the text reaches the bot log. Spoken WhatsApp replies (our generated audio, not the owner's voice) sit in the private `voice-replies` bucket only until Twilio's delivery report deletes them ([`/api/voice/clip/status`](../app/api/voice/clip/status/route.ts)); leftovers are swept after 1 hour and by the daily job. Existing owners must accept the new notice (banner, or `AGREE` on the bots) before voice works. Voice can't approve orders. Owners can turn voice replies off (Settings, `VOICE OFF`). |
 | Processors kept to purpose, data in India where possible (s.8(2), s.16) | Gemini on Vertex AI `asia-south1` when `GOOGLE_CLOUD_PROJECT` is set; road routing only when `OSRM_URL` is set |
 
 To change what the notice says, edit `lib/privacy.ts` and bump `NOTICE_VERSION`.
@@ -27,6 +28,7 @@ To change what the notice says, edit `lib/privacy.ts` and bump `NOTICE_VERSION`.
 | Processor | Data | Region | Action needed |
 |---|---|---|---|
 | Google Gemini | Photos, voice notes, chat text, khata names | Vertex AI: `asia-south1`. API key: global | Use Vertex AI, or a **paid-tier** API key (the unpaid tier may use prompts to improve Google's products). Accept Google Cloud's data processing terms. |
+| Google Gemini speech (Live API, TTS, transcription) | Owner's voice (streamed or a voice note), reply text | Global: the Live API's browser tokens need the Gemini API key, not Vertex | **Paid-tier key only.** Live talk is turned off without `GEMINI_API_KEY` (and with `GEMINI_LIVE=false`); voice notes and spoken replies still go through Gemini. |
 | Supabase | All records, bill photos | Project region | Pick the Mumbai (`ap-south-1`) region. Accept Supabase's DPA. |
 | Vercel | Requests, logs | Function region | Set the function region to Mumbai (`bom1`). Accept Vercel's DPA. |
 | Twilio | WhatsApp numbers, messages, media | US | Accept Twilio's DPA. Turn on media deletion or set a short media retention. |
@@ -40,6 +42,8 @@ To change what the notice says, edit `lib/privacy.ts` and bump `NOTICE_VERSION`.
 | Account, shop, stock, orders, khata, payments | Until the account is deleted |
 | Bot conversation logs (`agent_runs`) | 395 days |
 | Original bill/khata photos | 90 days (what was read stays) |
+| Owner's voice recordings | Never stored (transcribed in memory) |
+| Spoken WhatsApp reply clips (`voice-replies` bucket) | Until WhatsApp has them; swept after 1 hour, daily job at the latest |
 | Stranger messages to the demo bot | Not stored |
 | UTRs already used (`payment_utrs`) | Kept, to stop the same bank reference being reused for another payment |
 | Server logs (Vercel) | Vercel plan default. **Rule 6 asks for at least a year:** set up a log drain to storage you keep for 12+ months. |
@@ -58,6 +62,7 @@ To change what the notice says, edit `lib/privacy.ts` and bump `NOTICE_VERSION`.
 - Sign or accept the processor DPAs above, and choose Indian regions.
 - Publish terms of service saying the shop collects its customers' khata and Dukaan Saathi processes it on the shop's behalf.
 - Set up a 12-month log drain, and logging of who reads personal data for support.
+- Translate the full notice into Hindi, Kannada, Tamil and Telugu (s.5(3) lets people read it in English or any Eighth Schedule language). Only the voice section is translated so far.
 - Process for nominations (s.14) and grievances answered within 30 days (`GRIEVANCE_DAYS`; the Rule 14 ceiling is 90).
 - Existing accounts created before notice version `2026-12-09` have no consent record: ask them to agree to the notice on their next login.
 - Distributor insights pool at least 3 shops. Consider 5+ and small random noise before selling the data.

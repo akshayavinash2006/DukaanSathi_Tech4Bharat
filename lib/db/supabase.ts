@@ -2,6 +2,9 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { ListingFilter, PaymentFilter, SeedData, Store } from "./store";
 import type { AgentRun, AppUser, DealStatus, Distributor, JointProposal, Listing, MarketDeal, MarketPayment, Order, OrderStatus, PaymentEvent, PaymentReport, PaymentStatus, Porter, Shop, Sku, TransportBooking, UpiChange } from "../types";
 
+/** Private bucket for spoken bot replies (migration 0011). */
+const VOICE_BUCKET = "voice-replies";
+
 // Server-only. Uses the service-role key; every table has RLS enabled with no
 // public policies, so the anon key can read nothing. Never import from a client component.
 
@@ -379,7 +382,44 @@ export class SupabaseStore implements Store {
       if (error) throw new Error(`storage: ${error.message}`);
     }
   }
+  async putVoiceClip(shopId: string, mp3: Buffer) {
+    const path = `${shopId}/${Date.now()}-${crypto.randomUUID()}.mp3`;
+    const { error } = await this.db.storage.from(VOICE_BUCKET).upload(path, mp3, { contentType: "audio/mpeg", upsert: false });
+    if (error) throw new Error(`voice clip: ${error.message}`);
+    return path;
+  }
+  async getVoiceClip(path: string) {
+    const { data, error } = await this.db.storage.from(VOICE_BUCKET).download(path);
+    if (error || !data) return null;
+    return Buffer.from(await data.arrayBuffer());
+  }
+  async deleteVoiceClip(path: string) {
+    const { error } = await this.db.storage.from(VOICE_BUCKET).remove([path]);
+    if (error) throw new Error(`voice clip: ${error.message}`);
+  }
+  /** Clips sit in one folder per shop, named "<created ms>-<uuid>.mp3", so age comes from the name. */
+  private async listVoiceClips(prefix?: string): Promise<{ path: string; ms: number }[]> {
+    const folders = prefix ? [prefix] : ((await this.db.storage.from(VOICE_BUCKET).list("", { limit: 1000 })).data ?? []).map((f) => f.name);
+    const out: { path: string; ms: number }[] = [];
+    for (const folder of folders) {
+      const { data, error } = await this.db.storage.from(VOICE_BUCKET).list(folder, { limit: 1000 });
+      if (error) throw new Error(`voice clips: ${error.message}`);
+      for (const f of data ?? []) if (f.name.endsWith(".mp3")) out.push({ path: `${folder}/${f.name}`, ms: Number(f.name.split("-")[0]) || 0 });
+    }
+    return out;
+  }
+  async purgeVoiceClips(before: string) {
+    const cutoff = Date.parse(before);
+    const old = (await this.listVoiceClips()).filter((c) => c.ms < cutoff).map((c) => c.path);
+    for (let i = 0; i < old.length; i += 500) {
+      const { error } = await this.db.storage.from(VOICE_BUCKET).remove(old.slice(i, i + 500));
+      if (error) throw new Error(`voice clips: ${error.message}`);
+    }
+    return old.length;
+  }
   async deleteShopAccount(id: string) {
+    const clips = await this.listVoiceClips(id).catch(() => []);
+    if (clips.length) await this.db.storage.from(VOICE_BUCKET).remove(clips.map((c) => c.path));
     const { data: photos, error } = await this.db.from("bills").select("image_path").eq("shop_id", id).not("image_path", "is", null);
     if (error) throw new Error(`bills: ${error.message}`);
     await this.removeImages((photos ?? []).map((b: { image_path: string }) => b.image_path));
@@ -515,7 +555,7 @@ export class SupabaseStore implements Store {
   private schemaOk = false;
   async checkSchema() {
     if (this.schemaOk) return;
-    const a = await this.db.from("shops").select("id,is_demo,link_code,link_code_expires,lat,lng,market_radius_km,share_insights,upi_id,upi_updated_at,privacy_notice_version,privacy_consent_at").limit(1);
+    const a = await this.db.from("shops").select("id,is_demo,link_code,link_code_expires,lat,lng,market_radius_km,share_insights,upi_id,upi_updated_at,privacy_notice_version,privacy_consent_at,voice_replies").limit(1);
     if (a.error) throw new Error(`schema: ${a.error.message}`);
     const b = await this.db.from("app_users").select("id").limit(1);
     if (b.error) throw new Error(`schema: ${b.error.message}`);

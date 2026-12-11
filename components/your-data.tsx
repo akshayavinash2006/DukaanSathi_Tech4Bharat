@@ -7,7 +7,7 @@ import { inr } from "@/lib/util";
 import { api } from "./actions";
 import { Card, SectionTitle, btn, input } from "./ui";
 
-type Lang = "en" | "hi";
+import type { Lang } from "@/lib/types";
 
 const T = {
   title: { en: "Your data", hi: "आपका डेटा" },
@@ -29,7 +29,7 @@ const T = {
   deleteConfirm: { en: "Delete your account and all its data for good?", hi: "अकाउंट और उसका सारा डेटा हमेशा के लिए हटाएं?" },
 } as const;
 
-const tr = (k: keyof typeof T, lang: Lang, vars: Record<string, string> = {}) => T[k][lang].replace(/\{(\w+)\}/g, (_, v) => vars[v] ?? "");
+const tr = (k: keyof typeof T, lang: Lang, vars: Record<string, string> = {}) => ((T[k] as Partial<Record<Lang, string>>)[lang] ?? T[k].en).replace(/\{(\w+)\}/g, (_, v) => vars[v] ?? "");
 
 /**
  * DPDP rights in one place: the notice, a copy of your data (s.11), erasing a customer's khata

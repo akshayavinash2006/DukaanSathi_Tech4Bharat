@@ -4,7 +4,8 @@ import { agentThinking, generate, geminiConfigured } from "../ai/gemini";
 import type { Store } from "../db/store";
 import { composeBrief } from "../brief";
 import { buildSnapshot } from "../snapshot";
-import type { AgentRun, AgentStep, Shop } from "../types";
+import { LANG_NAME } from "../lang";
+import type { AgentRun, AgentStep, Lang, Shop } from "../types";
 import { istDate, truncate, uid } from "../util";
 import { menuButtons } from "../wa-commands";
 import type { WaRow } from "../wa-reply";
@@ -19,8 +20,27 @@ function approveHow(channel: AgentRun["channel"]): string {
   return channel === "whatsapp" ? "by replying YES (or tapping Approve) in this chat" : "by tapping Approve on the Orders screen (typing YES in this chat does nothing)";
 }
 
-function systemPrompt(shop: Shop, channel: AgentRun["channel"], now: Date): string {
-  const lang = shop.language === "hi" ? "Hinglish" : "simple English";
+/** How the owner is talking: typed, a voice note (transcribed first), or a live spoken conversation. */
+export type InputMode = "text" | "voice" | "live";
+
+const CHOSEN: Record<Lang, string> = {
+  en: "simple English",
+  hi: "Hinglish",
+  kn: "simple Kannada (Kannada script)",
+  ta: "simple Tamil (Tamil script)",
+  te: "simple Telugu (Telugu script)",
+};
+
+function voiceStyle(mode: InputMode, spoken?: Lang): string {
+  if (mode === "text") return "";
+  const lang = spoken ? `\n- They spoke ${LANG_NAME[spoken]}: answer in ${LANG_NAME[spoken]}${spoken === "en" ? "" : " in its own script (Hinglish in Roman letters is fine for Hindi)"}.` : "";
+  return `
+- The owner is speaking, not typing, and your reply will be read aloud. Use short, natural spoken sentences. No markdown, bullets, tables, emoji or links. Say amounts plainly ("1,200 rupees").${lang}
+- Spoken words never approve, place or cancel an order. If they say "yes", "haan", "houdu", "aamaam" or "avunu" about a draft, tell them to tap Approve.${mode === "live" ? "\n- This is a live conversation: keep each turn to 2 or 3 sentences and ask before long lists. Speak only English, Hindi, Kannada, Tamil or Telugu: the one the owner is using." : ""}`;
+}
+
+export function systemPrompt(shop: Shop, channel: AgentRun["channel"], now: Date, mode: InputMode = "text", spoken?: Lang): string {
+  const lang = CHOSEN[shop.language] ?? CHOSEN.en;
   return `You are "Dukaan Saathi", a stock assistant for ${shop.name}, a kirana run by ${shop.owner_name} in ${shop.locality} (${shop.pincode}).
 Today is ${istDate(now)}.
 
@@ -38,9 +58,8 @@ Hard rules:
 - You can't list, buy, accept, decline or book a vehicle. The owner does that by tapping the buttons shown under your reply (or in the app's Market screen). Say "tap below" rather than spelling out codes or commands.
 
 Style:
-- The owner chose ${lang}. Reply in ${lang} unless their latest message is clearly in another language (Hindi, Hinglish, Kannada, Tamil or English); then match that message's language and script.
-- If the owner sent a voice note, start your reply with one line "Heard: <what they said, in a few words>", then answer.
-- Be brief and practical, like a sharp shop assistant. Use ₹ and plain numbers.${channel === "whatsapp" ? "\n- This is WhatsApp: at most 8 short lines, no markdown tables, *bold* sparingly." : "\n- Short bullet lists are fine."}`;
+- The owner chose ${lang}. Reply in ${lang} unless their latest message is clearly in another language (English, Hindi, Hinglish, Kannada, Tamil or Telugu); then match that message's language and script.
+- Be brief and practical, like a sharp shop assistant. Use ₹ and plain numbers.${mode !== "text" ? "" : channel === "whatsapp" ? "\n- This is WhatsApp: at most 8 short lines, no markdown tables, *bold* sparingly." : "\n- Short bullet lists are fine."}${voiceStyle(mode, spoken)}`;
 }
 
 /** One line per thing a write tool saved, built from the tool's own result (not the model), for replies cut short. */
@@ -73,6 +92,15 @@ export interface AgentInput {
   now?: Date;
   /** Unlinked senders on the demo shop: answer questions, but tools that save anything refuse. */
   readOnly?: boolean;
+  /** "voice": `message` is the transcript of a voice note, and the reply will be spoken. */
+  inputMode?: InputMode;
+  /** The language the owner spoke, from transcription. */
+  spokenLang?: Lang;
+  /**
+   * When the request arrived (ms). The time limits below count from here, so work done before
+   * the agent (transcribing a voice note) can't push the reply past the platform's 60s limit.
+   */
+  startedAt?: number;
 }
 
 export interface AgentOutput {
@@ -106,11 +134,11 @@ export async function runAgent(input: AgentInput): Promise<AgentOutput> {
   }
   const userParts: Part[] = [];
   for (const m of input.media ?? []) userParts.push({ inlineData: { data: m.base64, mimeType: m.mimeType } });
-  userParts.push({ text: input.message || "(voice note attached)" });
+  userParts.push({ text: input.message || "(attachment)" });
   contents.push({ role: "user", parts: userParts });
 
   let text = "";
-  const started = Date.now();
+  const started = input.startedAt ?? Date.now();
   for (let i = 0; i < MAX_STEPS; i++) {
     // Stay inside the serverless time limit (60s on Vercel) even when the AI is slow.
     if (Date.now() - started > DEADLINE_MS) {
@@ -123,7 +151,7 @@ export async function runAgent(input: AgentInput): Promise<AgentOutput> {
         {
           contents,
           config: {
-            systemInstruction: systemPrompt(shop, input.channel, now),
+            systemInstruction: systemPrompt(shop, input.channel, now, input.inputMode, input.spokenLang),
             tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
             temperature: 0.3,
             thinkingConfig: agentThinking(),
@@ -166,7 +194,7 @@ export async function runAgent(input: AgentInput): Promise<AgentOutput> {
     id: uid("run"),
     shop_id: input.shopId,
     channel: input.channel,
-    input: stranger ? "(unlinked sender: not stored)" : truncate(input.message || "(media)", 500),
+    input: stranger ? "(unlinked sender: not stored)" : truncate((input.inputMode === "voice" ? "🎤 " : "") + (input.message || "(media)"), 500),
     steps: stranger ? steps.map((s) => ({ tool: s.tool, args: {}, result: "" })) : steps,
     output: stranger ? "(not stored)" : truncate(text, 2000),
     created_at: now.toISOString(),

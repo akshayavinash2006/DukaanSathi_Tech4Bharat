@@ -130,3 +130,14 @@ describe("retention", () => {
     expect(bills.find((b) => b.id === "bill-new")?.image_path).toBe("bills/shop-a/new.jpg");
   });
 });
+
+describe("voice (notice 2026-12-10)", () => {
+  it("export says recordings aren't stored and shows the voice setting; retention never keeps recordings", async () => {
+    const { RETENTION } = await import("@/lib/privacy");
+    await store.updateShop("shop-a", { voice_replies: false });
+    const out = await exportShopData(store, "shop-a", "user-a", NOW);
+    expect(out.voice).toEqual({ voice_replies: false, recordings_stored: false });
+    expect(RETENTION.voiceRecordingsDays).toBe(0);
+    expect(RETENTION.voiceReplyClipsHours).toBeLessThanOrEqual(24);
+  });
+});

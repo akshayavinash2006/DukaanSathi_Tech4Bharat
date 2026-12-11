@@ -3,6 +3,8 @@
 import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, Loader2, LocateFixed, Milk, Package, ShoppingBasket, Warehouse } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { LANGS, LANG_LABEL } from "@/lib/lang";
+import type { Lang } from "@/lib/types";
 import { cn } from "@/lib/util";
 import { api } from "./actions";
 import { btn, input } from "./ui";
@@ -32,7 +34,7 @@ export function SignupWizard() {
     locality: "",
     pincode: "",
     cash_budget: 15000,
-    language: "en" as "en" | "hi",
+    language: "en" as Lang,
   });
   const [consent, setConsent] = useState(false);
   const [adult, setAdult] = useState(false);
@@ -192,11 +194,8 @@ export function SignupWizard() {
 
               <div>
                 <span className="text-sm font-medium">Language</span>
-                <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-2xl bg-surface p-1">
-                  {[
-                    ["en", "English"],
-                    ["hi", "हिन्दी"],
-                  ].map(([v, l]) => (
+                <div className="mt-1.5 grid grid-cols-3 gap-1 rounded-2xl bg-surface p-1">
+                  {LANGS.map((v) => [v, LANG_LABEL[v].split(" / ")[0]] as const).map(([v, l]) => (
                     <button type="button" key={v} onClick={() => set("language")(v)} className={cn("rounded-xl py-2 text-sm font-medium transition", f.language === v ? "bg-surface-3 text-ink" : "text-ink-3")}>
                       {l}
                     </button>

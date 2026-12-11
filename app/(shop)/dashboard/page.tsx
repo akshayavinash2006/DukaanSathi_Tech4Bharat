@@ -1,4 +1,5 @@
 import { ArrowRight, ChevronDown, ChevronRight, Flame, Handshake, Hourglass, MessageCircle, PackageX, Sparkles, Tag, Turtle } from "lucide-react";
+import { locale } from "@/lib/lang";
 import Link from "next/link";
 import { CreateDraftButton } from "@/components/actions";
 import { CountUp } from "@/components/count-up";
@@ -40,14 +41,14 @@ export default async function Dashboard() {
   const pendingTotal = snap.pending.reduce((s, o) => s + o.total, 0);
   const suppliers = new Set(snap.plan.lines.map((l) => l.distributor_name)).size;
   const hour = Number(new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", hour12: false }));
-  const hello = L === "hi" ? t("hello", L) : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const hello = L !== "en" ? t("hello", L) : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
   return (
     <div className="space-y-4">
       {/* Greeting */}
       <div className="rise flex items-end justify-between gap-3">
         <div>
-          <p className="mono text-[10.5px] font-bold text-ink-3">{new Date().toLocaleDateString(L === "hi" ? "hi-IN" : "en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "short" })}</p>
+          <p className="mono text-[10.5px] font-bold text-ink-3">{new Date().toLocaleDateString(locale(L), { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "short" })}</p>
           <h1 className="mt-1 text-[2rem]">
             {hello}, {shop.owner_name.split(" ")[0]}
           </h1>

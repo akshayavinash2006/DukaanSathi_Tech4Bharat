@@ -94,8 +94,11 @@
   --color-navy: var(--navy);
   --color-navy-2: var(--navy-2);
   --color-marigold: var(--marigold);
-  --font-sans: var(--font-body), var(--font-deva), system-ui, sans-serif;
-  --font-display: var(--font-display-face), var(--font-deva), system-ui, sans-serif;
+  /* Kannada, Tamil and Telugu: the fonts phones and PCs already ship (Noto on Android, Sangam MN on
+     iOS/macOS, Nirmala UI on Windows), so the build doesn't fetch three more Google Fonts. */
+  --font-indic: "Noto Sans Kannada", "Noto Sans Tamil", "Noto Sans Telugu", "Kannada Sangam MN", "Tamil Sangam MN", "Telugu Sangam MN", "Nirmala UI";
+  --font-sans: var(--font-body), var(--font-deva), var(--font-indic), system-ui, sans-serif;
+  --font-display: var(--font-display-face), var(--font-deva), var(--font-indic), system-ui, sans-serif;
   --font-mono: var(--font-mono-face), ui-monospace, monospace;
 }
 

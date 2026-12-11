@@ -14,7 +14,7 @@ export default async function SettingsPage() {
   const DAYS = shop.language === "hi" ? ["रवि", "सोम", "मंगल", "बुध", "गुरु", "शुक्र", "शनि"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   return (
     <SettingsForm
-      shop={{ name: shop.name, owner_name: shop.owner_name, cash_budget: shop.cash_budget, language: shop.language, open_to_joint_orders: shop.open_to_joint_orders, share_insights: shop.share_insights === true, lat: shop.lat ?? null, lng: shop.lng ?? null, market_radius_km: Number(shop.market_radius_km) || 3 }}
+      shop={{ name: shop.name, owner_name: shop.owner_name, cash_budget: shop.cash_budget, language: shop.language, voice_replies: shop.voice_replies !== false, open_to_joint_orders: shop.open_to_joint_orders, share_insights: shop.share_insights === true, lat: shop.lat ?? null, lng: shop.lng ?? null, market_radius_km: Number(shop.market_radius_km) || 3 }}
       account={{ username, is_demo: shop.is_demo, owner_phone: shop.owner_phone, telegram_linked: !!shop.telegram_chat_id }}
       status={{
         store: store.kind,

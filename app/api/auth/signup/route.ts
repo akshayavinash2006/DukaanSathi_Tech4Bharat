@@ -2,6 +2,7 @@ import { z } from "zod";
 import { clusterFromPincode, hashPassword, regionFromPincode, validatePassword, validateUsername } from "@/lib/auth";
 import { ensureSeeded, getStore } from "@/lib/db";
 import { errorResponse } from "@/lib/http";
+import { LANGS } from "@/lib/lang";
 import { NOTICE_VERSION } from "@/lib/privacy";
 import { clientIp, isLimited, recordHit } from "@/lib/rate-limit";
 import { setSession } from "@/lib/session";
@@ -25,7 +26,7 @@ const Body = z.object({
   locality: z.string().trim().max(80, "Locality is too long").default(""),
   pincode: z.string().trim().regex(/^[1-9]\d{5}$/, "Enter a 6-digit PIN code"),
   cash_budget: z.number("Enter a weekly budget").int("Budget must be in whole rupees").min(500, "Budget looks too low").max(10_000_000, "Budget looks too high"),
-  language: z.enum(["en", "hi"], "Pick a language"),
+  language: z.enum(LANGS, "Pick a language"),
   lat: z.number().min(-90, LOC_ERR).max(90, LOC_ERR).nullable().optional(),
   lng: z.number().min(-180, LOC_ERR).max(180, LOC_ERR).nullable().optional(),
   // DPDP s.6 consent to the notice, and s.9: accounts are for adults only.

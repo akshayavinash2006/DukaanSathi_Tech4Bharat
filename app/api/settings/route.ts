@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LANGS } from "@/lib/lang";
 import { getStore } from "@/lib/db";
 import { errorResponse } from "@/lib/http";
 import { shopOr401 } from "@/lib/session";
@@ -10,7 +11,8 @@ const Body = z.object({
   // Correcting your own name (DPDP s.12).
   owner_name: z.string().trim().min(1, "Enter your name").max(60, "Name is too long").optional(),
   cash_budget: z.number().int("Budget must be a whole number").min(0, "Budget can't be negative").max(10_000_000, "Budget can be at most ₹1,00,00,000").optional(),
-  language: z.enum(["en", "hi"]).optional(),
+  language: z.enum(LANGS).optional(),
+  voice_replies: z.boolean().optional(),
   open_to_joint_orders: z.boolean().optional(),
   share_insights: z.boolean().optional(),
   lat: z.number().min(-90).max(90).nullable().optional(),

@@ -18,6 +18,11 @@ function vertexConfig() {
   return { vertexai: true as const, project, location: process.env.GOOGLE_CLOUD_LOCATION?.trim() || "asia-south1", ...(json ? { googleAuthOptions: { credentials: JSON.parse(json) } } : {}) };
 }
 
+/** The Live API's short-lived browser tokens exist only on the Gemini API (key), not on Vertex AI. */
+export function liveConfigured(): boolean {
+  return !!process.env.GEMINI_API_KEY && process.env.GEMINI_LIVE !== "false";
+}
+
 export function geminiConfigured(): boolean {
   return !!process.env.GEMINI_API_KEY || !!process.env.GOOGLE_CLOUD_PROJECT;
 }
@@ -57,9 +62,11 @@ export async function generate(
   params: Omit<GenerateContentParameters, "model">,
   /** Absolute time (ms) by which we must have an answer or give up. */
   deadline = Date.now() + 45_000,
+  /** Models to try in order, for calls that need a different family (speech generation). */
+  modelList?: string[],
 ): Promise<GenerateContentResponse> {
   const now = Date.now();
-  const all = [MODEL, ...FALLBACKS.filter((m) => m !== MODEL)];
+  const all = modelList?.length ? modelList : [MODEL, ...FALLBACKS.filter((m) => m !== MODEL)];
   // Skip models that were overloaded in the last minute; if all are, try them anyway.
   const fresh = all.filter((m) => (cooldown.get(m) ?? 0) < now);
   const models = fresh.length ? fresh : all;
@@ -126,7 +133,7 @@ export function mediaPart(base64: string, mimeType: string): Part {
  * are left out of `required` instead of being nullable, which every Gemini
  * model handles reliably.
  */
-export async function generateJson<T>(opts: { system: string; parts: Part[]; jsonSchema: object; schema: z.ZodType<T>; temperature?: number }): Promise<T> {
+export async function generateJson<T>(opts: { system: string; parts: Part[]; jsonSchema: object; schema: z.ZodType<T>; temperature?: number; deadline?: number }): Promise<T> {
   const res = await generate({
     contents: [{ role: "user", parts: opts.parts }],
     config: {
@@ -135,7 +142,7 @@ export async function generateJson<T>(opts: { system: string; parts: Part[]; jso
       responseJsonSchema: opts.jsonSchema,
       temperature: opts.temperature ?? 0.1,
     },
-  });
+  }, opts.deadline);
   const text = res.text ?? "";
   // A garbled reply is the model's fault, not the caller's: don't let it surface as a 400 "Invalid request".
   const unreadable = (detail: unknown) => {

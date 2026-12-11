@@ -2,6 +2,7 @@ import { after } from "next/server";
 import { ensureSeeded, getStore } from "@/lib/db";
 import { rateLimited } from "@/lib/rate-limit";
 import { handleInbound } from "@/lib/inbound";
+import { speakWhatsApp } from "@/lib/voice-reply";
 import { replyText } from "@/lib/wa-reply";
 import { downloadMedia, fromWhatsApp, markInbound, sendReply, sendWhatsApp, twilioConfigured, twiml, validTwilioSignature } from "@/lib/whatsapp";
 
@@ -18,6 +19,7 @@ function publicUrl(req: Request): string {
 }
 
 export async function POST(req: Request) {
+  const started = Date.now();
   const form = await req.formData();
   const params: Record<string, string> = {};
   for (const [k, v] of form.entries()) if (typeof v === "string") params[k] = v;
@@ -76,7 +78,7 @@ export async function POST(req: Request) {
         }
       }
     }
-    return handleInbound(store, shop!, { text, media, verifiedOwner, sender: `wa:${phone}` });
+    return handleInbound(store, shop!, { text, media, verifiedOwner, sender: `wa:${phone}`, receivedAt: started });
   };
 
   // Twilio waits ~15s for a reply. The agent can take longer, so with REST
@@ -84,7 +86,9 @@ export async function POST(req: Request) {
   if (twilioConfigured()) {
     after(async () => {
       try {
-        await sendReply(phone, await work());
+        const reply = await work();
+        await sendReply(phone, reply);
+        if (reply.speak) await speakWhatsApp(store, shop!.id, phone, reply.speak, started, new URL(publicUrl(req)).origin);
       } catch (e) {
         console.error("whatsapp reply failed", e);
         await sendWhatsApp(phone, "Sorry, something went wrong. Please try again.").catch(() => {});

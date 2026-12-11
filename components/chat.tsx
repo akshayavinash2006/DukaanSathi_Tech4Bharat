@@ -1,9 +1,17 @@
 "use client";
 
-import { Mic, Send, Sparkles, Square, Wrench } from "lucide-react";
+import { AudioLines, Loader2, Mic, Send, Sparkles, Square, Volume2, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { t } from "@/lib/i18n";
+import { pick } from "@/lib/lang";
+import type { Lang } from "@/lib/types";
 import { cn } from "@/lib/util";
+import dynamic from "next/dynamic";
+import type { LiveTurn } from "./voice-live";
+
+// The live talk panel carries the Gemini SDK: load it only when the owner taps Talk.
+const VoiceLive = dynamic(() => import("./voice-live").then((m) => m.VoiceLive), { ssr: false });
 
 interface Msg {
   role: "user" | "assistant";
@@ -16,12 +24,15 @@ interface Msg {
   raw?: string;
   /** A local error bubble: shown, never sent back to the model as something it said. */
   error?: boolean;
+  /** Language to speak this reply in. */
+  lang?: Lang;
 }
 
-/** Splits the model's "Heard: …" first line (voice notes) from the rest of the reply. */
-function splitHeard(text: string): { heard: string | null; rest: string } {
-  const m = text.match(/^\s*Heard:\s*(.+?)\s*(?:\n|$)/i);
-  return m ? { heard: m[1].replace(/^["“]|["”]$/g, ""), rest: text.slice(m[0].length).trimStart() } : { heard: null, rest: text };
+export interface VoiceOptions {
+  /** Owner has accepted the notice that covers voice (always true on demo shops). */
+  allowed: boolean;
+  /** Live talk (Gemini Live API) is set up on this server. */
+  live: boolean;
 }
 
 /** Bold (**x** or *x*) inside a line, as React nodes. Never injects HTML. */
@@ -72,7 +83,7 @@ function blobToBase64(b: Blob): Promise<string> {
   });
 }
 
-export function Chat({ suggestions, aiEnabled, shopId }: { suggestions: string[]; aiEnabled: boolean; shopId: string }) {
+export function Chat({ suggestions, aiEnabled, shopId, lang, voice }: { suggestions: string[]; aiEnabled: boolean; shopId: string; lang: Lang; voice: VoiceOptions }) {
   const storeKey = `dukaan-chat:${shopId}`;
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
@@ -98,6 +109,39 @@ export function Chat({ suggestions, aiEnabled, shopId }: { suggestions: string[]
   }, [msgs, storeKey]);
   const [busy, setBusy] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [live, setLive] = useState(false);
+  const [playing, setPlaying] = useState<number | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const canVoice = aiEnabled && voice.allowed;
+
+  /** Plays a signed assistant reply aloud (server-side Gemini TTS, WAV). */
+  async function speak(i: number, m: Msg) {
+    if (!m.sig) return;
+    audioRef.current?.pause();
+    setPlaying(i);
+    try {
+      const res = await fetch("/api/voice/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: m.raw ?? m.text, sig: m.sig, lang: m.lang ?? lang }) });
+      if (!res.ok || res.status === 204) throw new Error();
+      const url = URL.createObjectURL(await res.blob());
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      audio.onended = audio.onerror = () => {
+        URL.revokeObjectURL(url);
+        setPlaying((p) => (p === i ? null : p));
+      };
+      await audio.play();
+    } catch {
+      setPlaying((p) => (p === i ? null : p));
+    }
+  }
+
+  function addLiveTurn(turn: LiveTurn) {
+    setMsgs((m) => [
+      ...m,
+      ...(turn.heard.trim() ? [{ role: "user" as const, text: `🎙️ ${turn.heard.trim()}` }] : []),
+      ...(turn.said.trim() ? [{ role: "assistant" as const, text: turn.said.trim(), orderIds: turn.orderIds }] : []),
+    ]);
+  }
   const recRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
@@ -120,12 +164,17 @@ export function Chat({ suggestions, aiEnabled, shopId }: { suggestions: string[]
       // A platform timeout returns an HTML page, not JSON: show a plain message instead of a parse error.
       const data = await res.json().catch(() => ({ error: res.status === 504 ? "That took too long. Please try again." : "Something went wrong. Please try again." }));
       if (!res.ok) throw new Error(data.error ?? "Something went wrong");
-      const { heard, rest } = audio ? splitHeard(data.text) : { heard: null, rest: data.text };
+      const heard: string | null = data.heard ?? null;
+      const reply: Msg = { role: "assistant", text: data.text, sig: data.sig, steps: data.steps, orderIds: data.orderIds, lang: data.lang };
+      let index = 0;
       setMsgs((m) => {
-        // For a voice note, keep what the model heard as the user's turn, so later questions have context.
+        // For a voice note, keep what was heard as the user's turn, so later questions have context.
         const next = heard ? m.map((x, i) => (i === m.length - 1 && x.role === "user" ? { ...x, text: `🎤 ${heard}` } : x)) : m;
-        return [...next, { role: "assistant", text: rest, raw: heard ? data.text : undefined, sig: data.sig, steps: data.steps, orderIds: data.orderIds }];
+        index = next.length;
+        return [...next, reply];
       });
+      // Spoken in, spoken out (the owner can turn this off in Settings).
+      if (data.speak) void speak(index, reply);
     } catch (e) {
       setMsgs((m) => [...m, { role: "assistant", text: `⚠️ ${(e as Error).message}`, error: true }]);
     } finally {
@@ -170,8 +219,8 @@ export function Chat({ suggestions, aiEnabled, shopId }: { suggestions: string[]
                 <Sparkles className="h-7 w-7" />
               </span>
             </div>
-            <h1 className="mt-5 text-2xl font-semibold tracking-tight">How can I help?</h1>
-            <p className="mt-1 text-sm text-ink-3">Type or hold the mic, in any language</p>
+            <h1 className="mt-5 text-2xl font-semibold tracking-tight">{pick(lang, { en: "How can I help?", hi: "मैं कैसे मदद करूँ?", kn: "ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?", ta: "நான் எப்படி உதவலாம்?", te: "నేను ఎలా సహాయం చేయగలను?" })}</h1>
+            <p className="mt-1 text-sm text-ink-3">{t("chat_hint", lang)}</p>
             {!aiEnabled && <p className="mt-3 rounded-xl bg-warning-soft px-3 py-2 text-sm text-warning-text">Set GEMINI_API_KEY to enable the agent</p>}
             <div className="mt-8 grid w-full grid-cols-2 gap-2">
               {suggestions.map((s, i) => (
@@ -210,9 +259,14 @@ export function Chat({ suggestions, aiEnabled, shopId }: { suggestions: string[]
                   </ul>
                 </details>
               )}
+              {m.role === "assistant" && m.sig && canVoice && (
+                <button type="button" onClick={() => speak(i, m)} className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-ink-3 hover:text-ink" aria-label={t("voice_play", lang)}>
+                  {playing === i ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Volume2 className="h-3.5 w-3.5" />} {t("voice_play", lang)}
+                </button>
+              )}
               {m.orderIds && m.orderIds.length > 0 && (
                 <Link href="/orders" className="mt-3 inline-block rounded-md bg-brand-soft px-3 py-1.5 text-sm font-semibold text-brand">
-                  Review draft order →
+                  {pick(lang, { en: "Review draft order →", hi: "ड्राफ्ट ऑर्डर देखें →", kn: "ಡ್ರಾಫ್ಟ್ ಆರ್ಡರ್ ನೋಡಿ →", ta: "டிராஃப்ட் ஆர்டரைப் பாருங்கள் →", te: "డ్రాఫ్ట్ ఆర్డర్ చూడండి →" })}
                 </Link>
               )}
             </div>
@@ -228,6 +282,16 @@ export function Chat({ suggestions, aiEnabled, shopId }: { suggestions: string[]
         <div ref={endRef} />
       </div>
 
+      {live ? (
+        <VoiceLive
+          lang={lang}
+          onTurn={addLiveTurn}
+          onClose={(error) => {
+            setLive(false);
+            if (error) setMsgs((m) => [...m, { role: "assistant", text: `⚠️ ${error}`, error: true }]);
+          }}
+        />
+      ) : (
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -235,10 +299,24 @@ export function Chat({ suggestions, aiEnabled, shopId }: { suggestions: string[]
         }}
         className="sticky bottom-24 mt-4 flex items-center gap-2 rounded-md dock p-2"
       >
+        {voice.live && (
+          <button
+            type="button"
+            onClick={() => {
+              audioRef.current?.pause();
+              setLive(true);
+            }}
+            disabled={busy || recording || !canVoice}
+            aria-label={t("voice_talk", lang)}
+            className="inline-flex h-10 shrink-0 items-center gap-1 rounded-2xl bg-surface-3 px-2.5 text-sm font-semibold text-ink-2 disabled:opacity-40"
+          >
+            <AudioLines className="h-4 w-4" /> <span className="hidden min-[380px]:inline">{t("voice_talk", lang)}</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={toggleMic}
-          disabled={busy || !aiEnabled}
+          disabled={busy || !canVoice}
           aria-label={recording ? "Stop recording" : "Record voice note"}
           className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-2xl transition", recording ? "pulse-dot bg-critical text-white" : "bg-surface-3 text-ink-2")}
         >
@@ -247,13 +325,18 @@ export function Chat({ suggestions, aiEnabled, shopId }: { suggestions: string[]
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={recording ? "Recording… tap ■ to send" : "e.g. Surf ka chhota packet khatam"}
+          placeholder={
+            recording
+              ? pick(lang, { en: "Recording… tap ■ to send", hi: "रिकॉर्ड हो रहा है… भेजने के लिए ■ दबाएं", kn: "ರೆಕಾರ್ಡ್ ಆಗುತ್ತಿದೆ… ಕಳುಹಿಸಲು ■ ಒತ್ತಿ", ta: "பதிவாகிறது… அனுப்ப ■ அழுத்துங்கள்", te: "రికార్డ్ అవుతోంది… పంపడానికి ■ నొక్కండి" })
+              : pick(lang, { en: "e.g. Surf ka chhota packet khatam", kn: "ಉದಾ. Surf ಸಣ್ಣ ಪ್ಯಾಕೆಟ್ ಖಾಲಿ", ta: "எ.கா. Surf சின்ன பாக்கெட் தீர்ந்தது", te: "ఉదా. Surf చిన్న ప్యాకెట్ అయిపోయింది" })
+          }
           className="min-w-0 flex-1 bg-transparent px-1 outline-none placeholder:text-ink-3"
         />
         <button type="submit" disabled={busy || !input.trim()} aria-label="Send" className="btn-glow grid h-10 w-10 shrink-0 place-items-center rounded-2xl text-brand-ink disabled:opacity-30 disabled:shadow-none">
           <Send className="h-4 w-4" />
         </button>
       </form>
+      )}
     </div>
   );
 }

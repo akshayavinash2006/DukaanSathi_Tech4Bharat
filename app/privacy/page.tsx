@@ -57,6 +57,22 @@ export default function Privacy() {
         </p>
       </Section>
 
+      <Section title="Voice">
+        <ul className="list-disc space-y-1.5 pl-5">
+          <li>Saathi only listens while you hold the mic, while a live talk is on (you tap End to stop), or to a voice note you send. It is never always on.</li>
+          <li>What you say is turned into text by Google Gemini to answer you. We never store the recording. The text is kept in the bot log, like a typed message.</li>
+          <li>When you speak, Saathi answers by voice too. Turn this off in Settings, or send VOICE OFF on WhatsApp or Telegram.</li>
+          <li>Speaking can never approve an order. You approve by tapping Approve or typing YES.</li>
+          <li>Your customers may be nearby. Don&apos;t speak about a customer, or record them, without asking them first.</li>
+        </ul>
+        <div lang="hi" className="mt-3 space-y-2 text-sm text-ink-2">
+          <p lang="hi">आवाज़: Saathi सिर्फ़ तब सुनता है जब आप माइक दबाएं, लाइव बात चालू हो, या वॉइस नोट भेजें। आपकी बात लिखे शब्दों में बदली जाती है; रिकॉर्डिंग कभी रखी नहीं जाती। बोलकर ऑर्डर मंज़ूर नहीं होता। ग्राहकों के बारे में बोलने से पहले उनसे पूछ लें।</p>
+          <p lang="kn">ಧ್ವನಿ: ನೀವು ಮೈಕ್ ಒತ್ತಿದಾಗ, ಲೈವ್ ಮಾತು ಆನ್ ಇದ್ದಾಗ ಅಥವಾ ವಾಯ್ಸ್ ನೋಟ್ ಕಳುಹಿಸಿದಾಗ ಮಾತ್ರ Saathi ಕೇಳುತ್ತದೆ. ನಿಮ್ಮ ಮಾತನ್ನು ಬರಹವಾಗಿ ಬದಲಿಸಲಾಗುತ್ತದೆ; ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಎಂದಿಗೂ ಇಟ್ಟುಕೊಳ್ಳುವುದಿಲ್ಲ. ಮಾತಿನಿಂದ ಆರ್ಡರ್ ಅನುಮೋದನೆ ಆಗುವುದಿಲ್ಲ. ಗ್ರಾಹಕರ ಬಗ್ಗೆ ಮಾತಾಡುವ ಮೊದಲು ಅವರನ್ನು ಕೇಳಿ.</p>
+          <p lang="ta">குரல்: நீங்கள் மைக்கை அழுத்தும்போது, லைவ் பேச்சு ஆன் ஆக இருக்கும்போது அல்லது வாய்ஸ் நோட் அனுப்பும்போது மட்டுமே Saathi கேட்கும். நீங்கள் சொல்வது எழுத்தாக மாற்றப்படும்; பதிவு ஒருபோதும் வைக்கப்படாது. பேசுவதால் ஆர்டர் அங்கீகரிக்கப்படாது. வாடிக்கையாளர்களைப் பற்றி பேசும் முன் அவர்களிடம் கேளுங்கள்.</p>
+          <p lang="te">వాయిస్: మీరు మైక్ నొక్కినప్పుడు, లైవ్ మాట ఆన్‌లో ఉన్నప్పుడు లేదా వాయిస్ నోట్ పంపినప్పుడు మాత్రమే Saathi వింటుంది. మీరు చెప్పింది రాతగా మార్చబడుతుంది; రికార్డింగ్ ఎప్పుడూ ఉంచబడదు. మాటతో ఆర్డర్ ఆమోదం కాదు. కస్టమర్ల గురించి మాట్లాడే ముందు వారిని అడగండి.</p>
+        </div>
+      </Section>
+
       <Section title="Who processes it for us">
         <ul className="grid gap-2">
           {PROCESSORS.map((p) => (
@@ -73,6 +89,8 @@ export default function Privacy() {
           <li>Your account and shop records: until you delete your account.</li>
           <li>Bot conversation logs: {Math.round(RETENTION.agentRunsDays / 30)} months (the law asks us to keep logs for at least a year), then deleted.</li>
           <li>Original bill and khata photos: {RETENTION.billPhotosDays} days. What was read from them stays in your records.</li>
+          <li>Your voice recordings: never stored. Only the text of what you said is kept, in the bot log.</li>
+          <li>Spoken replies sent on WhatsApp: deleted as soon as WhatsApp has them. Any left over are removed after {RETENTION.voiceReplyClipsHours} hour, and within a day at the latest.</li>
           <li>Messages from WhatsApp numbers that aren&apos;t linked to a shop: answered, but the text isn&apos;t stored.</li>
           <li>When you delete your account, everything above goes, including your khata, photos and logs. Payments still open with another shop or porter must be settled first.</li>
         </ul>

@@ -2,6 +2,9 @@ import { ZodError, z } from "zod";
 import { signReply, validReply } from "@/lib/auth";
 import { GuardrailError } from "@/lib/guardrails";
 import { runAgent } from "@/lib/agent/orchestrator";
+import { transcribe } from "@/lib/ai/speech";
+import { needsNoticeConsent } from "@/lib/privacy";
+import type { Lang } from "@/lib/types";
 import { getStore } from "@/lib/db";
 import { errorResponse } from "@/lib/http";
 import { clientIp, rateLimited } from "@/lib/rate-limit";
@@ -30,6 +33,7 @@ function overLimit(req: Request, shopId: string, isDemo: boolean): boolean {
 }
 
 export async function POST(req: Request) {
+  const t0 = Date.now();
   const s = await shopOr401();
   if ("error" in s) return s.error;
   if (overLimit(req, s.shop.id, s.shop.is_demo)) {
@@ -41,15 +45,27 @@ export async function POST(req: Request) {
     // Assistant turns must carry the signature we gave them; anything else the browser
     // claims the assistant said is dropped (it could be used to steer the model).
     const history = body.history.filter((h) => h.role === "user" || validReply(s.shop.id, h.text, h.sig)).map(({ role, text }) => ({ role, text }));
+    // Voice notes are turned into text first (the recording is dropped after this request).
+    let heard: { text: string; lang: Lang } | null = null;
+    if (body.audio) {
+      if (needsNoticeConsent(s.shop, true)) return Response.json({ error: "Please agree to the updated privacy notice (banner at the top) to use voice." }, { status: 403 });
+      heard = await transcribe(body.audio, t0 + 25_000);
+      if (!heard.text) return Response.json({ error: "Sorry, I couldn't hear that clearly. Please try again." }, { status: 422 });
+    }
+    const message = heard ? [body.message.trim(), heard.text].filter(Boolean).join("\n") : body.message;
     const out = await runAgent({
       store: getStore(),
       shopId: s.shop.id,
       channel: "web",
-      message: body.message,
+      message,
       history,
-      media: body.audio ? [body.audio] : undefined,
+      inputMode: heard ? "voice" : "text",
+      spokenLang: heard?.lang,
+      startedAt: t0,
     });
-    return Response.json({ ...out, sig: signReply(s.shop.id, out.text) });
+    // Voice in, voice out (unless the owner turned it off): the browser fetches /api/voice/speak.
+    const speak = !!heard && out.usedModel && s.shop.voice_replies !== false;
+    return Response.json({ ...out, heard: heard?.text ?? null, lang: heard?.lang ?? s.shop.language, speak, sig: signReply(s.shop.id, out.text) });
   } catch (e) {
     if (e instanceof ZodError || e instanceof GuardrailError) return errorResponse(e);
     // AI/provider failures: log the details, show the owner something readable.

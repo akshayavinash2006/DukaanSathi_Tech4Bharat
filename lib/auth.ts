@@ -102,6 +102,18 @@ export function validReply(shopId: string, text: string, sig: string | undefined
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** Signs a short-lived capability (voice clip links, live voice sessions). `purpose` keeps signatures from being reused across features. */
+export function signToken(purpose: string, data: string, secret = sessionSecret()): string {
+  return sign(`${purpose}:${data}`, secret);
+}
+
+export function validToken(purpose: string, data: string, sig: string | null | undefined, secret = sessionSecret()): boolean {
+  if (!sig) return false;
+  const a = Buffer.from(signToken(purpose, data, secret));
+  const b = Buffer.from(sig);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 export function verifySession(token: string | undefined, secret = sessionSecret(), now = Date.now()): SessionPayload | null {
   if (!token) return null;
   const [body, mac] = token.split(".");

@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { ensureSeeded, getStore } from "@/lib/db";
-import { handleInbound } from "@/lib/inbound";
+import { MAX_VOICE_SECONDS, handleInbound } from "@/lib/inbound";
+import { speakTelegram } from "@/lib/voice-reply";
 import { rateLimited } from "@/lib/rate-limit";
 import { downloadTelegramFile, sendTelegram, sendTyping, telegramConfigured, tg, validWebhookSecret } from "@/lib/telegram";
 import type { Shop } from "@/lib/types";
@@ -22,7 +23,7 @@ interface TgMessage {
   text?: string;
   caption?: string;
   photo?: TgFile[];
-  voice?: TgFile;
+  voice?: TgFile & { duration?: number };
   audio?: TgFile;
   document?: TgFile;
 }
@@ -48,12 +49,13 @@ export async function POST(req: Request) {
   // Only private chats: a shop's data shouldn't land in a group.
   if (!msg || msg.chat.type !== "private") return Response.json({ ok: true });
   const chatId = String(msg.chat.id);
+  const started = Date.now();
 
   // Answer within Telegram's timeout and do the work afterwards (the agent can take a while).
   after(async () => {
     try {
       if (cb) await tg("answerCallbackQuery", { callback_query_id: cb.id }).catch(() => {});
-      await handle(chatId, cb ? { message_id: msg.message_id, chat: msg.chat, text: cb.data ?? "" } : msg);
+      await handle(chatId, cb ? { message_id: msg.message_id, chat: msg.chat, text: cb.data ?? "" } : msg, started);
     } catch (e) {
       console.error("telegram reply failed", e);
       await sendTelegram(chatId, { text: "Sorry, something went wrong. Please try again." }).catch(() => {});
@@ -62,7 +64,7 @@ export async function POST(req: Request) {
   return Response.json({ ok: true });
 }
 
-async function handle(chatId: string, msg: TgMessage): Promise<void> {
+async function handle(chatId: string, msg: TgMessage, started: number): Promise<void> {
   const store = getStore();
   await ensureSeeded(store);
   const text = (msg.text ?? msg.caption ?? "").trim();
@@ -108,11 +110,18 @@ async function handle(chatId: string, msg: TgMessage): Promise<void> {
   ];
   for (const [f, mime] of files) {
     if (!f) continue;
+    // Too-long voice notes are refused by handleInbound without being downloaded.
+    if (f === msg.voice && (msg.voice?.duration ?? 0) > MAX_VOICE_SECONDS) {
+      media.push({ base64: "", mimeType: mime });
+      continue;
+    }
     try {
       media.push(await downloadTelegramFile(f.file_id, mime));
     } catch (e) {
       console.warn("telegram media download failed", e);
     }
   }
-  await sendTelegram(chatId, await handleInbound(store, shop, { text, media, verifiedOwner, sender: `tg:${chatId}` }));
+  const reply = await handleInbound(store, shop, { text, media, verifiedOwner, sender: `tg:${chatId}`, voiceSeconds: msg.voice?.duration, receivedAt: started });
+  await sendTelegram(chatId, reply);
+  if (reply.speak) await speakTelegram(chatId, reply.speak, started);
 }

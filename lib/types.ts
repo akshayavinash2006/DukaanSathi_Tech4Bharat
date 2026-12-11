@@ -1,4 +1,5 @@
-export type Lang = "en" | "hi";
+/** UI and reply languages. Keep in step with LANGS in lib/lang.ts and the check in migration 0011. */
+export type Lang = "en" | "hi" | "kn" | "ta" | "te";
 
 export type Category =
   | "staples"
@@ -67,6 +68,8 @@ export interface Shop {
    */
   upi_id?: string | null;
   upi_updated_at?: string | null;
+  /** Speak replies back when the owner talks to Saathi (voice in → voice out). Migration 0011; missing means on. */
+  voice_replies?: boolean;
   created_at: string;
 }
 

@@ -9,7 +9,7 @@ import { api } from "./actions";
 import { Card, SectionTitle, btn, input } from "./ui";
 import { UpiQr } from "./upi-qr";
 
-type Lang = "en" | "hi";
+import type { Lang } from "@/lib/types";
 
 /**
  * The owner's own UPI ID: shown, changed (password again), and a test QR without an amount

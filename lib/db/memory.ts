@@ -28,6 +28,8 @@ const empty = (): Data => ({
 export class MemoryStore implements Store {
   readonly kind = "memory" as const;
   constructor(private d: Data = empty()) {}
+  /** Spoken reply clips, kept only in this process (see Store.putVoiceClip). */
+  private clips = new Map<string, { data: Buffer; created_at: string }>();
 
   async listShops() {
     return [...this.d.shops];
@@ -290,6 +292,7 @@ export class MemoryStore implements Store {
   async deleteShopAccount(id: string) {
     const shop = this.d.shops.find((s) => s.id === id);
     if (!shop || shop.is_demo) return;
+    for (const k of [...this.clips.keys()]) if (k.startsWith(`${id}/`)) this.clips.delete(k);
     // Mirrors the database's "on delete cascade" from shops.
     const own = <T extends { shop_id?: string | null }>(rows: T[]) => rows.filter((r) => r.shop_id !== id);
     const deals = new Set(this.d.deals.filter((x) => x.seller_shop_id === id || x.buyer_shop_id === id).map((x) => x.id));
@@ -314,6 +317,27 @@ export class MemoryStore implements Store {
       upiChanges: (this.d.upiChanges ?? []).filter((c) => !(c.owner_kind === "shop" && c.owner_id === id)),
       users: this.d.users.filter((u) => u.shop_id !== id),
     });
+  }
+  async putVoiceClip(shopId: string, mp3: Buffer) {
+    const path = `${shopId}/${Date.now()}-${crypto.randomUUID()}.mp3`;
+    this.clips.set(path, { data: mp3, created_at: new Date().toISOString() });
+    return path;
+  }
+  async getVoiceClip(path: string) {
+    return this.clips.get(path)?.data ?? null;
+  }
+  async deleteVoiceClip(path: string) {
+    this.clips.delete(path);
+  }
+  async purgeVoiceClips(before: string) {
+    let n = 0;
+    for (const [k, v] of this.clips) {
+      if (v.created_at < before) {
+        this.clips.delete(k);
+        n++;
+      }
+    }
+    return n;
   }
   async deletePorterAccount(id: string) {
     this.d.porters = (this.d.porters ?? []).filter((p) => p.id !== id);

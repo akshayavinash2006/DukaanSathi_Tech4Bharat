@@ -1,3 +1,4 @@
+import type { Lang } from "./types";
 import { hashString } from "./util";
 
 // A WhatsApp reply: text, plus either up to 3 buttons or a pick-list of up to
@@ -18,6 +19,8 @@ export interface WaReply {
   text: string;
   buttons?: WaButton[];
   list?: { button: string; rows: WaRow[] };
+  /** Say this aloud as well (the owner spoke to us). Sent after the text, by the webhook. */
+  speak?: { text: string; lang: Lang };
 }
 
 /** WhatsApp limits for quick-reply buttons and list pickers. */

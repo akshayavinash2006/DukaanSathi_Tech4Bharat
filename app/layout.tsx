@@ -1,13 +1,15 @@
 import type { Metadata, Viewport } from "next";
-import { Archivo, JetBrains_Mono, Noto_Sans_Devanagari, Space_Grotesk } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
 // Neo-brutalist type: Archivo (black) for display, Space Grotesk for text,
 // JetBrains Mono for labels. Noto Sans Devanagari picks up Hindi glyphs.
-const display = Archivo({ variable: "--font-display-face", subsets: ["latin"], weight: ["700", "800", "900"] });
-const body = Space_Grotesk({ variable: "--font-body", subsets: ["latin"] });
-const mono = JetBrains_Mono({ variable: "--font-mono-face", subsets: ["latin"], weight: ["400", "500", "700"] });
-const deva = Noto_Sans_Devanagari({ variable: "--font-deva", subsets: ["devanagari"], weight: ["400", "500", "600", "700"] });
+// Self-hosted from @fontsource-variable so the build never fetches from Google Fonts,
+// which failed intermittently in CI and blocked production deploys.
+const display = localFont({ variable: "--font-display-face", src: "../node_modules/@fontsource-variable/archivo/files/archivo-latin-wght-normal.woff2", weight: "700 900" });
+const body = localFont({ variable: "--font-body", src: "../node_modules/@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2", weight: "300 700" });
+const mono = localFont({ variable: "--font-mono-face", src: "../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2", weight: "400 700" });
+const deva = localFont({ variable: "--font-deva", src: "../node_modules/@fontsource-variable/noto-sans-devanagari/files/noto-sans-devanagari-devanagari-wght-normal.woff2", weight: "400 700" });
 
 export const metadata: Metadata = {
   title: "Dukaan Saathi",

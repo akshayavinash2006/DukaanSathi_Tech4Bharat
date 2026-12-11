@@ -10,7 +10,7 @@ import { api } from "./actions";
 import { Badge, Card, SectionTitle, btn, input } from "./ui";
 import { UpiQr } from "./upi-qr";
 
-type Lang = "en" | "hi";
+import type { Lang } from "@/lib/types";
 
 /** One payment as the viewer sees it. Everything comes from the server's stored payment. */
 export interface PaymentPanel {

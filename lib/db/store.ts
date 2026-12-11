@@ -169,6 +169,16 @@ export interface Store {
   /** Retention: deletes original bill photos older than `before` (ISO), keeping what was read from them. */
   purgeBillPhotos(before: string): Promise<number>;
 
+  /**
+   * Spoken bot replies (MP3) held only until WhatsApp has fetched them: Twilio needs a URL.
+   * Never the owner's own recording. Returns the clip's path ("<shopId>/<id>.mp3").
+   */
+  putVoiceClip(shopId: string, mp3: Buffer): Promise<string>;
+  getVoiceClip(path: string): Promise<Buffer | null>;
+  deleteVoiceClip(path: string): Promise<void>;
+  /** Retention: deletes reply clips created before `before` (ISO). Returns how many went. */
+  purgeVoiceClips(before: string): Promise<number>;
+
   /** Replaces the demo shops' data only. Real shops and accounts are never touched. */
   resetDemo(data: SeedData): Promise<void>;
 

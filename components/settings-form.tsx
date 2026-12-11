@@ -4,16 +4,17 @@ import { Check, Copy, ExternalLink, Loader2, LocateFixed, LogOut, MessageCircle,
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { t } from "@/lib/i18n";
+import { LANGS, LANG_LABEL } from "@/lib/lang";
 import { api } from "./actions";
 import { Badge, Card, SectionTitle, btn, input } from "./ui";
 import { UpiSettings } from "./upi-settings";
 import { YourData } from "./your-data";
 
-type Lang = "en" | "hi";
+import type { Lang } from "@/lib/types";
 const MAX_BUDGET = 10_000_000;
 
 interface Props {
-  shop: { name: string; owner_name: string; cash_budget: number; language: "en" | "hi"; open_to_joint_orders: boolean; share_insights: boolean; lat: number | null; lng: number | null; market_radius_km: number };
+  shop: { name: string; owner_name: string; cash_budget: number; language: Lang; voice_replies: boolean; open_to_joint_orders: boolean; share_insights: boolean; lat: number | null; lng: number | null; market_radius_km: number };
   account: { username: string | null; is_demo: boolean; owner_phone: string | null; telegram_linked: boolean };
   status: { store: "memory" | "supabase"; gemini: boolean; whatsapp: boolean; telegram: boolean; canReset: boolean };
   distributors: { name: string; visits: string; returns: boolean }[];
@@ -78,9 +79,12 @@ export function SettingsForm({ shop, account, status, distributors, upi, khata }
           </label>
           <label className="block text-sm">
             <span className="font-medium">{t("st_language", lang)}</span>
-            <select value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value as "en" | "hi" })} className={input + " mt-1.5"}>
-              <option value="en">English</option>
-              <option value="hi">हिन्दी / Hinglish</option>
+            <select value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value as Lang })} className={input + " mt-1.5"}>
+              {LANGS.map((l) => (
+                <option key={l} value={l}>
+                  {LANG_LABEL[l]}
+                </option>
+              ))}
             </select>
           </label>
           <label className="flex items-start gap-3 text-sm">
@@ -90,6 +94,15 @@ export function SettingsForm({ shop, account, status, distributors, upi, khata }
               <span className="block text-xs text-ink-3">{t("st_neighboursHint", lang)}</span>
             </span>
           </label>
+          {status.gemini && (
+            <label className="flex items-start gap-3 text-sm">
+              <input type="checkbox" checked={form.voice_replies} onChange={(e) => setForm({ ...form, voice_replies: e.target.checked })} className="mt-0.5 h-5 w-5 accent-[var(--brand)]" />
+              <span>
+                <span className="font-medium">{t("st_voiceReplies", lang)}</span>
+                <span className="block text-xs text-ink-3">{t("st_voiceRepliesHint", lang)}</span>
+              </span>
+            </label>
+          )}
           {form.open_to_joint_orders && <MarketArea form={form} setForm={setForm} lang={lang} />}
           <label className="flex items-start gap-3 text-sm">
             <input

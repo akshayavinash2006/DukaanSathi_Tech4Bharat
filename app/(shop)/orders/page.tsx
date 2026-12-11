@@ -1,4 +1,5 @@
 import { ArrowRightLeft, CheckCheck, History, Users } from "lucide-react";
+import { locale } from "@/lib/lang";
 import Link from "next/link";
 import { CreateDraftButton } from "@/components/actions";
 import { DirectionsButton } from "@/components/directions";
@@ -27,7 +28,7 @@ export default async function OrdersPage() {
   const { incoming, mine } = shop.open_to_joint_orders ? await jointFor(getStore(), shop) : { incoming: [], mine: null };
   const usualQty = (skuId: string) =>
     Math.max(snap.plan.lines.find((l) => l.sku_id === skuId)?.qty ?? 0, snap.pending.flatMap((o) => o.items).filter((i) => i.sku_id === skuId).reduce((s, i) => s + i.qty, 0));
-  const openTill = (iso: string) => new Date(iso).toLocaleString(L === "hi" ? "hi-IN" : "en-IN", { timeZone: "Asia/Kolkata", weekday: "short", hour: "numeric", minute: "2-digit" });
+  const openTill = (iso: string) => new Date(iso).toLocaleString(locale(L), { timeZone: "Asia/Kolkata", weekday: "short", hour: "numeric", minute: "2-digit" });
   const history = snap.orders.filter((o) => o.status !== "pending_approval").slice(0, 15);
   // Market orders link to the deal, which names the seller to get directions to.
   const dealById = new Map(history.some(isMarketOrder) ? (await getStore().listDeals(shop.id)).map((d) => [d.id, d]) : []);
@@ -191,7 +192,7 @@ export default async function OrdersPage() {
                 <div className="min-w-0">
                   <div className="truncate text-sm">{o.distributor_name.split(" (")[0]}</div>
                   <div className="text-xs text-ink-3">
-                    {new Date(o.decided_at ?? o.created_at).toLocaleDateString(L === "hi" ? "hi-IN" : "en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" })} ·{" "}
+                    {new Date(o.decided_at ?? o.created_at).toLocaleDateString(locale(L), { timeZone: "Asia/Kolkata", day: "numeric", month: "short" })} ·{" "}
                     {o.items.length === 1 ? t("item", L) : t("items", L, { n: o.items.length })}
                   </div>
                   {isMarketOrder(o) && sellerOf(o.note) && (

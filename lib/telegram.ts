@@ -107,6 +107,16 @@ export async function sendTelegram(chatId: string, reply: WaReply, fetchImpl: ty
   }
 }
 
+/** Sends a spoken reply as a Telegram voice message (MP3 upload; nothing is stored on our side). */
+export async function sendTelegramVoice(chatId: string, mp3: Buffer, fetchImpl: typeof fetch = fetch): Promise<void> {
+  const form = new FormData();
+  form.set("chat_id", chatId);
+  form.set("voice", new Blob([new Uint8Array(mp3)], { type: "audio/mpeg" }), "saathi.mp3");
+  const res = await fetchImpl(`${API}/bot${token()}/sendVoice`, { method: "POST", body: form });
+  const json = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+  if (!res.ok || !json.ok) throw new Error(`Telegram sendVoice failed: ${res.status} ${json.description ?? ""}`.trim());
+}
+
 /** Shows "typing…" while the agent works. Best effort. */
 export async function sendTyping(chatId: string): Promise<void> {
   await tg("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});

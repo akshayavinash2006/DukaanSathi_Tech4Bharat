@@ -1,8 +1,10 @@
 import { Handshake, Settings } from "lucide-react";
 import Link from "next/link";
 import { BottomNav } from "@/components/nav";
+import { NoticeBanner } from "@/components/notice-banner";
 import { getStore } from "@/lib/db";
 import { t } from "@/lib/i18n";
+import { needsNoticeConsent } from "@/lib/privacy";
 import { requireShop } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -51,7 +53,10 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
           </Link>
         </div>
       </header>
-      <main className="mx-auto max-w-2xl px-4 pb-5 pt-2">{children}</main>
+      <main className="mx-auto max-w-2xl px-4 pb-5 pt-2">
+        {needsNoticeConsent(shop, true) && <NoticeBanner lang={L} />}
+        {children}
+      </main>
       <BottomNav labels={{ home: t("home", L), scan: t("scan", L), stock: t("stock", L), orders: t("orders", L), chat: t("chat", L) }} pending={pending} />
     </div>
   );

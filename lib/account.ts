@@ -36,6 +36,8 @@ export async function exportShopData(store: Store, shopId: string, userId: strin
     payments_made: payments,
     payments_received: received,
     upi_id_changes: await store.listUpiChanges("shop", shopId),
+    // Voice: recordings are never stored, so there are none to export; transcripts are in bot_conversations.
+    voice: { voice_replies: shop.voice_replies !== false, recordings_stored: false },
     bot_conversations: await store.listAgentRuns(shopId, EXPORT_LIMIT),
   };
 }

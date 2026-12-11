@@ -172,6 +172,22 @@ export async function sendReply(to: string, reply: WaReply, opts: { interactive?
   }
 }
 
+/**
+ * Sends a spoken reply as WhatsApp audio. Twilio fetches `mediaUrl` itself; `statusCallback`
+ * tells us when it has, so the clip can be deleted at once.
+ */
+export async function sendWhatsAppAudio(to: string, mediaUrl: string, statusCallback?: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+  if (!twilioConfigured()) throw new Error("Twilio is not configured");
+  const params = new URLSearchParams({ From: toWhatsApp(process.env.TWILIO_WHATSAPP_FROM!), To: toWhatsApp(to), MediaUrl: mediaUrl });
+  if (statusCallback) params.set("StatusCallback", statusCallback);
+  const res = await fetchImpl(`https://api.twilio.com/2010-04-01/Accounts/${process.env.TWILIO_ACCOUNT_SID}/Messages.json`, {
+    method: "POST",
+    headers: { Authorization: authHeader(), "Content-Type": "application/x-www-form-urlencoded" },
+    body: params,
+  });
+  if (!res.ok) throw new Error(`Twilio audio send failed: ${res.status} ${await res.text()}`);
+}
+
 const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 
 export async function downloadMedia(url: string): Promise<{ base64: string; mimeType: string }> {
