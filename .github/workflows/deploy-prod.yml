@@ -25,6 +25,10 @@ env:
   NEXT_TELEMETRY_DISABLED: 1
   VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
   VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+  # Vercel Deployment Protection answers 401 to anyone not signed in to Vercel, CI included, unless
+  # requests carry the "Protection Bypass for Automation" secret. Without that secret, the steps that
+  # need to reach a protected deployment are skipped or run against a local server instead.
+  HAS_BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET != '' }}
 
 jobs:
   checks:
@@ -75,7 +79,10 @@ jobs:
           url=$(vercel deploy --prebuilt --prod --skip-domain --token=${{ secrets.VERCEL_TOKEN }})
           echo "url=$url" >> "$GITHUB_OUTPUT"
 
+      # The new deployment's own URL is behind Deployment Protection, so this needs the bypass secret.
+      # Without it, the live smoke test below (on the public domain, with rollback) is the safety net.
       - name: Smoke test the new deployment
+        if: env.HAS_BYPASS == 'true'
         run: npx playwright test --grep @smoke
         env:
           BASE_URL: ${{ steps.deploy.outputs.url }}
