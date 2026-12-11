@@ -37,7 +37,8 @@ jobs:
   deploy:
     name: Deploy production
     needs: checks
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.52 can't install Chromium on ubuntu-latest (26.04), and this job runs the smoke tests.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Add required reviewers to this environment in GitHub for a manual approval gate.
     environment:
