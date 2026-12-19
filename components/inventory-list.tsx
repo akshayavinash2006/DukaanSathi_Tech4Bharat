@@ -7,7 +7,7 @@ import { t, type Key } from "@/lib/i18n";
 import type { Lang } from "@/lib/types";
 import { cn, inr } from "@/lib/util";
 import { api } from "./actions";
-import { ItemPickerButton } from "./item-picker";
+import { ItemPickerButton, type SupplierOption } from "./item-picker";
 import { Badge, btn, input } from "./ui";
 
 export interface InvRow {
@@ -49,7 +49,7 @@ function rate(v: number, L: Lang) {
   return "—";
 }
 
-export function InventoryList({ rows, initialStatus, lang: L = "en", suppliers = [] }: { rows: InvRow[]; initialStatus: string; lang?: Lang; suppliers?: string[] }) {
+export function InventoryList({ rows, initialStatus, lang: L = "en", suppliers = [] }: { rows: InvRow[]; initialStatus: string; lang?: Lang; suppliers?: SupplierOption[] }) {
   const [filter, setFilter] = useState(FILTERS.some((f) => f.id === initialStatus) ? initialStatus : "all");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);

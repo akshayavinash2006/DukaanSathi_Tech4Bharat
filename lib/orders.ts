@@ -10,7 +10,7 @@ import {
   priceItems,
 } from "./guardrails";
 import { withCatalogItems } from "./catalog";
-import { buildSnapshot, type ShopSnapshot } from "./snapshot";
+import { buildSnapshot, defaultDistributor, type ShopSnapshot } from "./snapshot";
 import { isMarketOrder, type Actor, type Order, type OrderItem, type Sku } from "./types";
 import { withShopLock } from "./shop-lock";
 import { groupBy, uid } from "./util";
@@ -33,15 +33,17 @@ export interface DraftRequest {
   note?: string;
   /** Owner-typed unit prices, from the app only, for items with no known price. Never overrides one. */
   prices?: { sku_id: string; unit_cost: number }[];
+  /** The supplier the owner picked for a line, from the app only. Must be one of the shop's suppliers. */
+  suppliers?: { sku_id: string; distributor_id: string }[];
 }
 
-/** The supplier a line goes to: who the shop last bought it from, else whoever carries its category. */
-function distributorKey(snap: ShopSnapshot, skus: Map<string, Sku>, skuId: string): string {
+function distributorKey(snap: ShopSnapshot, skus: Map<string, Sku>, skuId: string, chosen: Map<string, string>): string {
+  const picked = chosen.get(skuId);
+  if (picked) return picked;
   const row = snap.inventory.find((r) => r.sku.id === skuId);
   if (row) return row.distributor?.id ?? "wholesale";
   const sku = skus.get(skuId);
-  const d = (sku && snap.distributors.find((x) => x.categories.includes(sku.category))) || snap.distributors.find((x) => x.kind === "wholesale");
-  return d?.id ?? "wholesale";
+  return (sku && defaultDistributor(snap.distributors, sku.category)?.id) || "wholesale";
 }
 
 /**
@@ -53,6 +55,13 @@ export function createDraftOrders(store: Store, snap: ShopSnapshot, actor: Actor
   return withShopLock(snap.shop.id, async () => {
     const planned = req.items?.length ? req.items : snap.plan.lines.map((l) => ({ sku_id: l.sku_id, qty: l.qty, reason: l.reason }));
     if (!planned.length) return [];
+    // Owner-picked suppliers: only from the owner, and only the shop's own suppliers.
+    const chosen = new Map<string, string>();
+    for (const c of req.suppliers ?? []) {
+      if (actor !== "owner") throw new GuardrailError("Only the owner can choose a supplier", "not_allowed");
+      if (!snap.distributors.some((d) => d.id === c.distributor_id)) throw new GuardrailError("That supplier isn't one of yours. Pick another.", "not_allowed");
+      chosen.set(c.sku_id, c.distributor_id);
+    }
 
     // Items picked from the catalog may be new to this shop.
     const skus = withCatalogItems(snap.skuMap, planned.map((p) => p.sku_id));
@@ -65,7 +74,7 @@ export function createDraftOrders(store: Store, snap: ShopSnapshot, actor: Actor
     const pendingValue = pendingNow.reduce((s, o) => s + o.total, 0);
     assertWithinBudget(total + pendingValue, snap.budget, pendingValue ? "This order plus your other drafts" : "This order");
 
-    const byDist = groupBy(priced, (it) => distributorKey(snap, skus, it.sku_id));
+    const byDist = groupBy(priced, (it) => distributorKey(snap, skus, it.sku_id, chosen));
     const now = new Date().toISOString();
     const orders: Order[] = [];
     for (const [distId, items] of byDist) {

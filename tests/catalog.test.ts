@@ -9,10 +9,23 @@ import { GuardrailError, budgetView } from "@/lib/guardrails";
 import { commitBill } from "@/lib/ingest";
 import { createDraftOrders, decideOrder, editDraft } from "@/lib/orders";
 import { generateSeed } from "@/lib/seed";
-import { buildSnapshot } from "@/lib/snapshot";
+import { buildSnapshot, defaultDistributor } from "@/lib/snapshot";
 import type { Category } from "@/lib/types";
 
-const CATEGORIES: Category[] = ["staples", "oil_ghee", "dairy", "bakery", "snacks", "beverages", "instant_food", "spices", "sweets_dryfruits", "pooja", "personal_care", "home_care"];
+const CATEGORIES: Category[] = [
+  "staples",
+  "oil_ghee",
+  "dairy",
+  "bakery",
+  "snacks",
+  "beverages",
+  "instant_food",
+  "spices",
+  "sweets_dryfruits",
+  "pooja",
+  "personal_care",
+  "home_care",
+];
 
 // A priced master item and a no-price one (Open Food Facts only), picked from the data so the
 // tests survive a catalog rebuild.
@@ -164,5 +177,69 @@ describe("adding catalog items to orders by hand", () => {
     expect(approved.status).toBe("approved");
     const after = budgetView((await store.getShop(shop.id))!, await store.listCredit(shop.id), await store.listOrders(shop.id));
     expect(after.committed_7d).toBeGreaterThanOrEqual(o.total);
+  });
+});
+
+describe("owner picks the supplier for an order line", () => {
+  it("the default is last supplier, then whoever carries the category, then wholesale", async () => {
+    const { store, shop } = await fresh();
+    const dists = await store.listDistributors(shop.id);
+    const wholesale = dists.find((d) => d.kind === "wholesale")!;
+    const dairy = dists.find((d) => d.categories.includes("dairy"))!;
+    expect(defaultDistributor(dists, "dairy")?.id).toBe(dairy.id);
+    expect(defaultDistributor(dists, "dairy", wholesale.id)?.id).toBe(wholesale.id);
+    expect(
+      defaultDistributor(
+        dists.filter((d) => d.id !== dairy.id),
+        "dairy",
+      )?.id,
+    ).toBe(wholesale.id);
+    expect(defaultDistributor([], "dairy")).toBeNull();
+  });
+  it("sends a line to the supplier the owner chose", async () => {
+    const { store, shop } = await fresh();
+    const snap = (await buildSnapshot(store, shop.id))!;
+    const other = snap.distributors.find((d) => !d.categories.includes(priced.category))!;
+    const [o] = await createDraftOrders(store, snap, "owner", { items: [{ sku_id: priced.id, qty: 2 }], suppliers: [{ sku_id: priced.id, distributor_id: other.id }] });
+    expect(o.distributor_id).toBe(other.id);
+    expect(o.distributor_name).toBe(other.name);
+  });
+  it("splits lines with different suppliers into separate drafts", async () => {
+    const { store, shop } = await fresh();
+    const snap = (await buildSnapshot(store, shop.id))!;
+    const [a, b] = snap.distributors;
+    const second = MASTER_CATALOG.find((r) => r.category === "snacks" && r.mrp > 0)!;
+    const orders = await createDraftOrders(store, snap, "owner", {
+      items: [
+        { sku_id: priced.id, qty: 1 },
+        { sku_id: second.id, qty: 1 },
+      ],
+      suppliers: [
+        { sku_id: priced.id, distributor_id: a.id },
+        { sku_id: second.id, distributor_id: b.id },
+      ],
+    });
+    expect(orders.map((o) => o.distributor_id).sort()).toEqual([a.id, b.id].sort());
+    expect(orders.every((o) => o.status === "pending_approval")).toBe(true);
+  });
+  it("refuses a supplier that isn't the shop's own", async () => {
+    const { store, shop } = await fresh();
+    const snap = (await buildSnapshot(store, shop.id))!;
+    const elsewhere = (await store.listShops()).find((x) => x.id !== shop.id)!;
+    const foreign = (await store.listDistributors(elsewhere.id))[0];
+    await expect(
+      createDraftOrders(store, snap, "owner", { items: [{ sku_id: priced.id, qty: 1 }], suppliers: [{ sku_id: priced.id, distributor_id: foreign.id }] }),
+    ).rejects.toMatchObject({ code: "not_allowed" });
+    await expect(
+      createDraftOrders(store, snap, "owner", { items: [{ sku_id: priced.id, qty: 1 }], suppliers: [{ sku_id: priced.id, distributor_id: "made-up" }] }),
+    ).rejects.toMatchObject({ code: "not_allowed" });
+  });
+  it("only the owner can choose; the agent can't", async () => {
+    const { store, shop } = await fresh();
+    const snap = (await buildSnapshot(store, shop.id))!;
+    const d = snap.distributors[0];
+    await expect(
+      createDraftOrders(store, snap, "agent", { items: [{ sku_id: priced.id, qty: 1 }], suppliers: [{ sku_id: priced.id, distributor_id: d.id }] }),
+    ).rejects.toMatchObject({ code: "not_allowed" });
   });
 });

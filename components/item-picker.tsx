@@ -43,6 +43,13 @@ interface Hit {
   recent: boolean;
   last_cost: number | null;
   price_known: boolean;
+  /** Where an order line goes unless the owner picks another supplier. */
+  supplier_id: string | null;
+}
+
+export interface SupplierOption {
+  id: string;
+  name: string;
 }
 
 interface Line {
@@ -50,6 +57,7 @@ interface Line {
   qty: number;
   price: string; // what the owner pays per piece, as typed
   expiry: string;
+  supplier: string; // distributor id the line goes to (orders); "" when the shop has none
 }
 
 /** A brand-new item typed by the owner (stock only): goes through the bill path's new_item. */
@@ -64,7 +72,7 @@ interface NewLine {
 
 type Mode = "stock" | "order";
 
-export function ItemPickerButton({ mode, lang: L = "en", suppliers = [], className }: { mode: Mode; lang?: Lang; suppliers?: string[]; className?: string }) {
+export function ItemPickerButton({ mode, lang: L = "en", suppliers = [], className }: { mode: Mode; lang?: Lang; suppliers?: SupplierOption[]; className?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -77,7 +85,7 @@ export function ItemPickerButton({ mode, lang: L = "en", suppliers = [], classNa
   );
 }
 
-function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: Lang; suppliers: string[]; onClose: () => void }) {
+function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: Lang; suppliers: SupplierOption[]; onClose: () => void }) {
   const router = useRouter();
   const [step, setStep] = useState<"pick" | "details">("pick");
   const [q, setQ] = useState("");
@@ -90,7 +98,7 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<Map<string, Line>>(new Map());
   const [fresh, setFresh] = useState<NewLine[]>([]);
-  const [supplier, setSupplier] = useState(suppliers[0] ?? "");
+  const [supplier, setSupplier] = useState(suppliers[0]?.name ?? "");
   const [otherSupplier, setOtherSupplier] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -156,6 +164,7 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
           qty: mode === "order" ? Math.max(1, h.case_qty) : 1,
           price: known ? String(known) : "",
           expiry: "",
+          supplier: h.supplier_id ?? "",
         });
       }
       return next;
@@ -233,6 +242,8 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
           body: {
             items: lines.map((l) => ({ sku_id: l.hit.id, qty: l.qty })),
             prices: lines.filter((l) => !l.hit.price_known && num(l.price)).map((l) => ({ sku_id: l.hit.id, unit_cost: num(l.price) })),
+            // Only the lines where the owner changed the supplier; the rest follow the usual rule.
+            suppliers: lines.filter((l) => l.supplier && l.supplier !== l.hit.supplier_id).map((l) => ({ sku_id: l.hit.id, distributor_id: l.supplier })),
           },
         });
       }
@@ -385,7 +396,7 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
                 <div className="space-y-2">
                   <label className="block text-xs font-semibold text-ink-3">{t("ip_supplier", L)}</label>
                   <select className={input} value={supplier} onChange={(e) => setSupplier(e.target.value)}>
-                    {suppliers.map((s) => (
+                    {suppliers.map(({ name: s }) => (
                       <option key={s} value={s}>
                         {s}
                       </option>
@@ -414,6 +425,9 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
                   onPrice={(price) => setLine(l.hit.id, { price })}
                   expiry={mode === "stock" ? l.expiry : null}
                   onExpiry={(expiry) => setLine(l.hit.id, { expiry })}
+                  supplier={mode === "order" && suppliers.length > 1 ? l.supplier : null}
+                  suppliers={suppliers}
+                  onSupplier={(supplier) => setLine(l.hit.id, { supplier })}
                   onRemove={() =>
                     setPicked((m) => {
                       const next = new Map(m);
@@ -523,6 +537,10 @@ function LineEditor(props: {
   /** Expiry input value, or null to hide it (orders). */
   expiry: string | null;
   onExpiry: (s: string) => void;
+  /** Supplier id for this line, or null to hide the picker (stock, or a shop with one supplier). */
+  supplier?: string | null;
+  suppliers?: SupplierOption[];
+  onSupplier?: (id: string) => void;
   onRemove: () => void;
 }) {
   const { L, qty, onQty } = props;
@@ -580,6 +598,22 @@ function LineEditor(props: {
           )}
         </div>
       </div>
+      {props.supplier != null && props.suppliers && (
+        <label className="mt-2 flex items-center gap-2 text-xs text-ink-3">
+          <span className="shrink-0">{t("ip_orderFrom", L)}</span>
+          <select
+            className="min-w-0 flex-1 truncate rounded-lg border-2 border-line bg-surface px-2 py-1 text-sm text-ink outline-none focus:border-ink"
+            value={props.supplier}
+            onChange={(e) => props.onSupplier?.(e.target.value)}
+          >
+            {props.suppliers.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {props.expiry !== null && (
         <label className="mt-2 flex items-center gap-2 text-xs text-ink-3">
           <span>{t("ip_expiry", L)}</span>

@@ -14,7 +14,7 @@ import {
 import { budgetView, type BudgetView } from "./guardrails";
 import { planReorder, type ReorderPlan } from "./reorder";
 import { SkuMatcher } from "./sku-match";
-import { isMarketOrder, type Batch, type CreditEntry, type Distributor, type Festival, type Order, type Shop, type Sku, type SkuAlias, type StockEvent } from "./types";
+import { isMarketOrder, type Batch, type Category, type CreditEntry, type Distributor, type Festival, type Order, type Shop, type Sku, type SkuAlias, type StockEvent } from "./types";
 import { DAY_MS, groupBy, round } from "./util";
 
 /** Beyond this, unsold units are "slow stock", not an expiry emergency. */
@@ -100,6 +100,20 @@ export function suggestExpiryAction(risk: BatchRisk, sku: Sku, dist: Distributor
   return { kind: "bundle", label: "Bundle / small discount", label_hi: "बंडल / थोड़ी छूट", detail: `Offer ${risk.units_at_risk} units with a fast mover or at 10% off; ${risk.days_to_expiry} days left.` };
 }
 
+/**
+ * The supplier a line goes to when the owner hasn't picked one: whoever the shop last bought it from,
+ * else the first supplier that carries its category, else the wholesale market. Null when the shop
+ * has no suppliers at all.
+ */
+export function defaultDistributor(distributors: Distributor[], category: Category, lastDistributorId?: string | null): Distributor | null {
+  return (
+    (lastDistributorId && distributors.find((d) => d.id === lastDistributorId)) ||
+    distributors.find((d) => d.categories.includes(category)) ||
+    distributors.find((d) => d.kind === "wholesale") ||
+    null
+  );
+}
+
 export async function buildSnapshot(store: Store, shopId: string, now: Date = new Date()): Promise<ShopSnapshot | null> {
   const shop = await store.getShop(shopId);
   if (!shop) return null;
@@ -132,7 +146,6 @@ export function computeSnapshot(input: {
   const touched = [...batches.map((b) => b.sku_id), ...events.map((e) => e.sku_id), ...orders.flatMap((o) => o.items.map((i) => i.sku_id)), ...aliases.map((a) => a.sku_id)];
   const allSkus: Sku[] = knownSkus(custom, touched);
   const skuMap = new Map(allSkus.map((s) => [s.id, s]));
-  const distMap = new Map(distributors.map((d) => [d.id, d]));
   const batchesBySku = groupBy(batches, (b) => b.sku_id);
   const eventsBySku = groupBy(events, (e) => e.sku_id);
 
@@ -142,11 +155,7 @@ export function computeSnapshot(input: {
     lastCost.set(b.sku_id, b.unit_cost);
     if (b.distributor_id) lastDist.set(b.sku_id, b.distributor_id);
   }
-  const distributorFor = (sku: Sku): Distributor | null =>
-    (lastDist.get(sku.id) && distMap.get(lastDist.get(sku.id)!)) ||
-    distributors.find((d) => d.categories.includes(sku.category)) ||
-    distributors.find((d) => d.kind === "wholesale") ||
-    null;
+  const distributorFor = (sku: Sku): Distributor | null => defaultDistributor(distributors, sku.category, lastDist.get(sku.id));
 
   const festivals = applicableFestivals(shop.region);
   const stats = new Map<string, SkuStats>();

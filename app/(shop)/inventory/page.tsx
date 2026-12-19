@@ -25,6 +25,6 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
     at_risk_units: r.risks.reduce((s, x) => s + x.units_at_risk, 0),
     expiry_alert: r.expiry_alert,
   }));
-    const suppliers = snap.distributors.map((d) => d.name);
+    const suppliers = snap.distributors.map((d) => ({ id: d.id, name: d.name }));
   return <InventoryList rows={rows} initialStatus={status ?? "all"} lang={shop.language} suppliers={suppliers} />;
 }

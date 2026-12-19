@@ -49,7 +49,7 @@ export default async function OrdersPage() {
           {snap.pending.length > 0 && <p className="tabular text-sm text-ink-3">{t("toApprove", L, { n: snap.pending.length, x: inr(pendingTotal) })}</p>}
         </div>
         <div className="flex items-end gap-3">
-          <ItemPickerButton mode="order" lang={L} />
+          <ItemPickerButton mode="order" lang={L} suppliers={snap.distributors.map((d) => ({ id: d.id, name: d.name }))} />
           <div className="text-right">
             <div className="text-xs text-ink-3">
               {t("budgetLeft", L)}

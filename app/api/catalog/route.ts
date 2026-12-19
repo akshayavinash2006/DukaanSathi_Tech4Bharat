@@ -3,6 +3,7 @@ import { catalogAisles, searchCatalog } from "@/lib/catalog";
 import { getStore } from "@/lib/db";
 import { errorResponse } from "@/lib/http";
 import { shopOr401 } from "@/lib/session";
+import { defaultDistributor } from "@/lib/snapshot";
 
 const CATEGORY = z.enum(["staples", "oil_ghee", "dairy", "bakery", "snacks", "beverages", "instant_food", "spices", "sweets_dryfruits", "pooja", "personal_care", "home_care"]);
 
@@ -25,12 +26,19 @@ export async function GET(req: Request) {
     const params = Object.fromEntries(new URL(req.url).searchParams);
     const q = Query.parse(params);
     const store = getStore();
-    const [custom, batches, orders] = await Promise.all([store.listCustomSkus(s.shop.id), store.listBatches(s.shop.id), store.listOrders(s.shop.id, 30)]);
+    const [custom, batches, orders, distributors] = await Promise.all([
+      store.listCustomSkus(s.shop.id),
+      store.listBatches(s.shop.id),
+      store.listOrders(s.shop.id, 30),
+      store.listDistributors(s.shop.id),
+    ]);
 
     const lastCost = new Map<string, number>();
+    const lastDist = new Map<string, string>();
     const stocked = new Set<string>();
     for (const b of [...batches].sort((a, b) => a.purchased_at.localeCompare(b.purchased_at))) {
       lastCost.set(b.sku_id, b.unit_cost);
+      if (b.distributor_id) lastDist.set(b.sku_id, b.distributor_id);
       stocked.add(b.sku_id);
     }
     const recent = new Set(orders.flatMap((o) => o.items.map((i) => i.sku_id)));
@@ -53,6 +61,8 @@ export async function GET(req: Request) {
         recent: recent.has(it.id),
         last_cost: last ?? null,
         price_known: (last ?? it.cost) > 0,
+        // Where an order line goes unless the owner picks another supplier (same rule as the server's).
+        supplier_id: defaultDistributor(distributors, it.category, lastDist.get(it.id))?.id ?? null,
       };
     });
     return Response.json({
