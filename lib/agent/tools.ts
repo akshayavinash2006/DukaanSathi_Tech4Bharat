@@ -4,7 +4,7 @@ import type { Store } from "../db/store";
 import { forecastDemand } from "../forecast";
 import { GuardrailError } from "../guardrails";
 import { recordCredit, recordStockEvents } from "../ingest";
-import { customerKey, findCustomers, khataBalances, type KhataCustomer } from "../khata";
+import { customerKey, findCustomers, khataBalances, resolveCustomer, type KhataCustomer } from "../khata";
 import { loadMarket } from "../marketplace";
 import { createDraftOrders } from "../orders";
 import { buildSnapshot, type ShopSnapshot } from "../snapshot";
@@ -133,7 +133,8 @@ export const TOOL_DECLARATIONS = [
   },
   {
     name: "record_credit",
-    description: "Record khata entries: credit given to a customer or money they repaid.",
+    description:
+      "Record khata entries: credit given to a customer or money they repaid. A partial name (\"Ramesh\") is saved under the one existing customer it fits (\"Ramesh (Flat 302)\"); if it fits several, or a repayment names nobody in the khata, nothing is saved for it and you must ask the owner.",
     parametersJsonSchema: {
       type: "object",
       properties: {
@@ -141,7 +142,12 @@ export const TOOL_DECLARATIONS = [
           type: "array",
           items: {
             type: "object",
-            properties: { customer: { type: "string" }, amount: { type: "number" }, kind: { type: "string", enum: ["given", "repaid"] } },
+            properties: {
+              customer: { type: "string" },
+              amount: { type: "number" },
+              kind: { type: "string", enum: ["given", "repaid"] },
+              new_customer: { type: "boolean", description: "Only after the owner confirmed this is a new customer not yet in the khata: save under this exact name, with no matching." },
+            },
             required: ["customer", "amount", "kind"],
           },
         },
@@ -335,15 +341,40 @@ const handlers: Record<string, Handler> = {
   },
 
   async record_credit(a, ctx) {
-    const entries = Array.isArray(a.entries) ? (a.entries as { customer: string; amount: number; kind: "given" | "repaid" }[]) : [];
-    const n = await recordCredit(ctx.store, ctx.shopId, entries, ctx.channel === "whatsapp" ? "whatsapp" : "web", ctx.now);
+    type In = { customer: string; amount: number; kind: "given" | "repaid"; new_customer?: boolean };
+    const entries = Array.isArray(a.entries) ? (a.entries as In[]) : [];
+    // Resolve each name against the khata first: "Deepak ne 200 diye" must reduce what
+    // "Deepak Verma" owes, not open a second account for "Deepak" with a ₹200 advance.
+    const known = khataBalances(await ctx.store.listCredit(ctx.shopId));
+    const save: In[] = [];
+    const matched: { said: string; saved_as: string }[] = [];
+    const ask: { said: string; kind: string; amount: number; reason: string; candidates?: string[] }[] = [];
+    for (const e of entries) {
+      const said = typeof e.customer === "string" ? e.customer : "";
+      if (e.new_customer === true) {
+        save.push(e);
+        continue;
+      }
+      const r = resolveCustomer(known, said);
+      if (r.status === "ambiguous") {
+        ask.push({ said: r.said, kind: e.kind, amount: e.amount, reason: "Several customers match. Ask which one.", candidates: r.candidates.slice(0, 8).map((c) => c.customer) });
+      } else if (r.status === "new" && e.kind === "repaid") {
+        ask.push({ said: r.customer, kind: e.kind, amount: e.amount, reason: "Nobody by this name is in the khata. Ask who paid; if it really is a new customer paying in advance, call again with new_customer: true." });
+      } else {
+        if (r.status === "matched") matched.push({ said: r.said, saved_as: r.customer });
+        save.push({ ...e, customer: r.customer });
+      }
+    }
+    const n = save.length ? await recordCredit(ctx.store, ctx.shopId, save, ctx.channel === "whatsapp" ? "whatsapp" : "web", ctx.now) : 0;
     invalidate(ctx);
     const [s, credit] = await Promise.all([snapshot(ctx), ctx.store.listCredit(ctx.shopId)]);
     const balances = khataBalances(credit);
-    const touched = [...new Set(entries.map((e) => customerKey(String(e.customer ?? ""))))];
+    const touched = [...new Set(save.map((e) => customerKey(String(e.customer ?? ""))))];
     return {
       recorded: n,
       customer_balances_now: balances.filter((c) => touched.includes(c.key)).map((c) => ({ customer: c.customer, owes: c.balance })),
+      ...(matched.length ? { saved_under_existing_customer: matched, note: "Tell the owner the full name it was saved under." } : {}),
+      ...(ask.length ? { not_saved_ask_owner: ask } : {}),
       credit_outstanding: s.budget.credit_outstanding,
       budget_reserve_now: s.budget.credit_reserve,
     };

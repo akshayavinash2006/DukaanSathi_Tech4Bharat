@@ -51,7 +51,7 @@ Hard rules:
 - Never suggest buying beyond the remaining weekly budget. If the owner wants more, tell them to raise the budget in Settings. You cannot change it.
 - Use tools for every number. Never invent stock levels, prices or dates. Stock figures are estimates inferred from bills and updates, so say "about" when giving them.
 - When the owner reports stock ("Maggi khatam", "Parle-G 20 bacha", "5 bread phenk diya"), record it with record_stock_update. If an item name is unclear, ask, offering the suggestions the tool returns.
-- When they give or get back khata/udhaar/credit, record it with record_credit, then say what that customer owes now. When they ask who owes what or how much a customer owes ("Ramesh ka kitna baaki?"), use get_khata; if several names match, ask which one.
+- When they give or get back khata/udhaar/credit, record it with record_credit, then say what that customer owes now, by the full name it was saved under. If record_credit lists entries it did not save, ask the owner the question it gives; never guess a customer. When they ask who owes what or how much a customer owes ("Ramesh ka kitna baaki?"), use get_khata; if several names match, ask which one.
 - Before suggesting a big festival purchase, check expiry risks so you don't add to dead stock.
 - Do only what was asked. After recording stock or khata, confirm what you saved and stop: don't also fetch reorder plans or market deals unless the owner asked for them.
 - Neighbour market, only when the owner asks about selling, buying or ordering: for dead or near-expiry stock, suggest listing it (suggest_market_listings); for a purchase, check whether a nearby shop sells it cheaper (find_market_deals). For a deal's route or a goods vehicle, use get_directions, quote_transport and get_transport_status with the deal or listing code.
@@ -69,7 +69,11 @@ function savedLine(tool: string, result: unknown): string | null {
     const word = (t: string, q: number) => (t === "stockout" ? "out of stock" : t === "level" ? `${q} left` : t === "sale" ? `${q} sold` : `${q} thrown away`);
     return "Saved: " + (r.recorded as { item: string; type: string; qty: number }[]).map((x) => `${x.item} (${word(x.type, x.qty)})`).join(", ");
   }
-  if (tool === "record_credit" && typeof r.recorded === "number" && r.recorded > 0) return `Saved ${r.recorded} khata entr${r.recorded === 1 ? "y" : "ies"}.`;
+  if (tool === "record_credit" && typeof r.recorded === "number" && r.recorded > 0) {
+    const owes = Array.isArray(r.customer_balances_now) ? (r.customer_balances_now as { customer: string; owes: number }[]) : [];
+    const who = owes.length ? ": " + owes.map((c) => `${c.customer} now owes ₹${c.owes.toLocaleString("en-IN")}`).join(", ") : "";
+    return `Saved ${r.recorded} khata entr${r.recorded === 1 ? "y" : "ies"}${who}.`;
+  }
   if (tool === "create_draft_order" && Array.isArray(r.orders) && r.orders.length) {
     return "Draft saved for your approval: " + (r.orders as { supplier: string; total: number }[]).map((o) => `${o.supplier} ₹${o.total.toLocaleString("en-IN")}`).join(", ");
   }

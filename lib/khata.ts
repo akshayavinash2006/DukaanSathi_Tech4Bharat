@@ -79,3 +79,24 @@ export function findCustomers(balances: KhataCustomer[], query: string): KhataCu
   const words = q.split(" ");
   return balances.filter((c) => c.key.includes(q) || words.every((w) => c.key.split(" ").some((cw) => cw.startsWith(w))));
 }
+
+export type CustomerResolution =
+  | { status: "known"; customer: string }
+  | { status: "matched"; customer: string; said: string }
+  | { status: "ambiguous"; said: string; candidates: KhataCustomer[] }
+  | { status: "new"; customer: string };
+
+/**
+ * Which khata customer a name the owner said refers to, before writing an entry. Owners say
+ * "Ramesh ne 200 diye" for "Ramesh (Flat 302)", so a partial name that fits exactly one
+ * customer is that customer; one that fits several must be asked about, not guessed.
+ */
+export function resolveCustomer(balances: KhataCustomer[], said: string): CustomerResolution {
+  const clean = cleanCustomerName(said);
+  const found = findCustomers(balances, clean);
+  const exact = found.find((c) => c.key === customerKey(clean));
+  if (exact) return { status: "known", customer: exact.customer };
+  if (found.length === 1) return { status: "matched", customer: found[0].customer, said: clean };
+  if (found.length > 1) return { status: "ambiguous", said: clean, candidates: found };
+  return { status: "new", customer: clean };
+}

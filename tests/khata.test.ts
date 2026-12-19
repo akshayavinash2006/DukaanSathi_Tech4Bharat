@@ -3,7 +3,7 @@ vi.mock("server-only", () => ({}));
 import { MemoryStore } from "@/lib/db/memory";
 import { creditOutstanding } from "@/lib/guardrails";
 import { recordCredit } from "@/lib/ingest";
-import { customerKey, findCustomers, khataBalances } from "@/lib/khata";
+import { customerKey, findCustomers, khataBalances, resolveCustomer } from "@/lib/khata";
 import { generateSeed } from "@/lib/seed";
 import type { CreditEntry } from "@/lib/types";
 
@@ -106,5 +106,55 @@ describe("get_khata tool", () => {
     await runTool("record_credit", { entries: [{ customer: "Ramesh", amount: 500, kind: "given" }] }, ctx);
     const r = (await runTool("record_credit", { entries: [{ customer: "RAMESH", amount: 200, kind: "repaid" }] }, ctx)) as { customer_balances_now: { customer: string; owes: number }[] };
     expect(r.customer_balances_now).toEqual([{ customer: "Ramesh", owes: 300 }]);
+  });
+
+  it("record_credit saves a short name under the one customer it fits, and says so", async () => {
+    const { runTool } = await import("@/lib/agent/tools");
+    const { store, shopId } = await emptyShopStore();
+    const ctx = { store, shopId, now: NOW, channel: "whatsapp" as const, createdOrderIds: [] };
+    await runTool("record_credit", { entries: [{ customer: "Deepak Verma", amount: 500, kind: "given" }] }, ctx);
+    const r = (await runTool("record_credit", { entries: [{ customer: "deepak", amount: 200, kind: "repaid" }] }, ctx)) as Record<string, unknown>;
+    expect(r.recorded).toBe(1);
+    expect(r.customer_balances_now).toEqual([{ customer: "Deepak Verma", owes: 300 }]);
+    expect(r.saved_under_existing_customer).toEqual([{ said: "deepak", saved_as: "Deepak Verma" }]);
+    expect(khataBalances(await store.listCredit(shopId))).toHaveLength(1);
+  });
+
+  it("record_credit asks instead of guessing when a name fits several customers", async () => {
+    const { runTool } = await import("@/lib/agent/tools");
+    const { store, shopId } = await emptyShopStore();
+    const ctx = { store, shopId, now: NOW, channel: "web" as const, createdOrderIds: [] };
+    await recordCredit(store, shopId, [{ customer: "Ramesh Kumar", amount: 400, kind: "given" }, { customer: "Ramesh (Flat 302)", amount: 300, kind: "given" }], "web", NOW);
+    const r = (await runTool("record_credit", { entries: [{ customer: "Ramesh", amount: 100, kind: "repaid" }, { customer: "Sunita", amount: 50, kind: "given" }] }, ctx)) as Record<string, unknown>;
+    expect(r.recorded).toBe(1); // Sunita, a new customer getting udhaar, is saved
+    const ask = r.not_saved_ask_owner as { said: string; candidates: string[] }[];
+    expect(ask).toHaveLength(1);
+    expect(ask[0].said).toBe("Ramesh");
+    expect(ask[0].candidates.sort()).toEqual(["Ramesh (Flat 302)", "Ramesh Kumar"]);
+    expect((await store.listCredit(shopId)).some((e) => e.customer === "Ramesh")).toBe(false);
+  });
+
+  it("record_credit won't open a new account for a repayment from an unknown name unless told to", async () => {
+    const { runTool } = await import("@/lib/agent/tools");
+    const { store, shopId } = await emptyShopStore();
+    const ctx = { store, shopId, now: NOW, channel: "web" as const, createdOrderIds: [] };
+    const r = (await runTool("record_credit", { entries: [{ customer: "Farhan", amount: 200, kind: "repaid" }] }, ctx)) as Record<string, unknown>;
+    expect(r.recorded).toBe(0);
+    expect(r.not_saved_ask_owner).toHaveLength(1);
+    const ok = (await runTool("record_credit", { entries: [{ customer: "Farhan", amount: 200, kind: "repaid", new_customer: true }] }, ctx)) as Record<string, unknown>;
+    expect(ok.recorded).toBe(1);
+    expect(ok.customer_balances_now).toEqual([{ customer: "Farhan", owes: -200 }]);
+  });
+});
+
+describe("resolveCustomer", () => {
+  const book = khataBalances([entry("Ramesh (Flat 302)", 500), entry("Ramesh Kumar", 100), entry("Anita aunty", 200)]);
+  it("prefers an exact name, then a single partial match", () => {
+    expect(resolveCustomer(book, "ramesh  kumar")).toEqual({ status: "known", customer: "Ramesh Kumar" });
+    expect(resolveCustomer(book, "Anita")).toEqual({ status: "matched", customer: "Anita aunty", said: "Anita" });
+  });
+  it("flags ambiguity and unknown names", () => {
+    expect(resolveCustomer(book, "Ramesh").status).toBe("ambiguous");
+    expect(resolveCustomer(book, " Farhan ")).toEqual({ status: "new", customer: "Farhan" });
   });
 });
