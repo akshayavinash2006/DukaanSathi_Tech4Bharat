@@ -5,7 +5,7 @@ import { logPaymentEvent } from "./payment-log";
 import { withDealLock, withShopLock } from "./shop-lock";
 import { buildSnapshot, type ShopSnapshot } from "./snapshot";
 import { dealWeight, quoteVehicles } from "./transport";
-import { MARKET_ORDER_NOTE, type Batch, type Listing, type ListingReason, type MarketDeal, type MarketPayment, type Order, type PaymentActor, type Shop, type StockEvent } from "./types";
+import { MARKET_ORDER_NOTE, type Batch, type Category, type Listing, type ListingReason, type MarketDeal, type MarketPayment, type Order, type PaymentActor, type Shop, type StockEvent } from "./types";
 import { DAY_MS, addDays, daysBetween, round, uid } from "./util";
 
 // Neighbour market: a shop lists dead / slow / near-expiry stock at a discount,
@@ -134,6 +134,69 @@ export function suggestListings(me: ShopSnapshot, neighbours: NearbySnapshot[], 
 // Buyer side: which listings should I buy?
 // ---------------------------------------------------------------------------
 
+/** Something in stock the owner may list by hand from the "Add item" picker (any item, not just suggestions). */
+export interface SellableItem {
+  sku_id: string;
+  name: string;
+  brand: string;
+  category: Category;
+  pack: string;
+  mrp: number;
+  unit_cost: number;
+  /** Units in stock and not already promised to a buyer. */
+  free: number;
+  /** Starting price: the suggestion's price if there is one, else 10% under cost (as publishListing would use). */
+  suggested_price: number;
+  /** Allowed price range per unit (see checkPrice). */
+  min_price: number;
+  max_price: number;
+  expiry_date: string | null;
+  /** Why it can't be listed right now, or null if it can. */
+  blocked: "listed" | "promised" | "expiring" | null;
+}
+
+/** Units of an item promised to buyers: the same count publishListing subtracts (accepted and not moved, or held by a request). */
+function promisedFromDeals(deals: MarketDeal[], sellerShopId: string, skuId: string): number {
+  return deals
+    .filter((d) => d.seller_shop_id === sellerShopId && d.sku_id === skuId && !!d.reserved)
+    .filter((d) => (d.status === "accepted" && !d.stock_moved) || d.status === "requested")
+    .reduce((n, d) => n + d.qty, 0);
+}
+
+/**
+ * Everything the shop has in stock, with how many it could list and at what prices. The server still
+ * re-checks all of this in publishListing; this only lets the picker show it up front.
+ */
+export function sellableStock(me: ShopSnapshot, deals: MarketDeal[], myActive: Listing[], suggestions: ListingSuggestion[], now: Date = me.now): SellableItem[] {
+  const listed = new Set(myActive.filter((l) => l.status === "active").map((l) => l.sku_id));
+  const suggested = new Map(suggestions.map((sg) => [sg.sku_id, sg.unit_price]));
+  const out: SellableItem[] = [];
+  for (const row of me.inventory) {
+    const stock = Math.round(row.stats.stock);
+    if (stock < 1 || !(row.unit_cost > 0)) continue;
+    const free = stock - promisedFromDeals(deals, me.shop.id, row.sku.id);
+    const firstLive = row.risks.filter((r) => !r.expired).sort((a, b) => a.days_to_expiry - b.days_to_expiry)[0];
+    const expiry = firstLive?.expiry_date ?? null;
+    const cost = round(row.unit_cost, 2);
+    out.push({
+      sku_id: row.sku.id,
+      name: row.sku.name,
+      brand: row.sku.brand,
+      category: row.sku.category,
+      pack: row.sku.pack,
+      mrp: row.sku.mrp,
+      unit_cost: cost,
+      free: Math.max(0, free),
+      suggested_price: round(suggested.get(row.sku.id) ?? cost * 0.9, 2),
+      min_price: Math.ceil(cost * MIN_PRICE_RATIO),
+      max_price: cost,
+      expiry_date: expiry,
+      blocked: listed.has(row.sku.id) ? "listed" : free < 1 ? "promised" : expiry && daysBetween(now, expiry) < MIN_DAYS_TO_EXPIRY ? "expiring" : null,
+    });
+  }
+  return out.sort((a, b) => Number(!!a.blocked) - Number(!!b.blocked) || a.name.localeCompare(b.name));
+}
+
 export interface DealRecommendation {
   listing: Listing;
   seller_name: string;
@@ -258,6 +321,8 @@ export interface MarketView {
   myListings: Listing[];
   recommendations: DealRecommendation[];
   suggestions: ListingSuggestion[];
+  /** All in-stock items, for listing by hand. */
+  sellable: SellableItem[];
   incoming: MarketDeal[];
   outgoing: MarketDeal[];
   pastDeals: MarketDeal[];
@@ -283,13 +348,15 @@ export async function loadMarket(store: Store, shop: Shop, now: Date = new Date(
   const shopNames = new Map(allShops.map((s) => [s.id, s.name]));
   const outgoing = deals.filter((d) => d.buyer_shop_id === shop.id && d.status === "requested");
   const alreadyAsked = new Set(outgoing.map((d) => d.listing_id));
+  const suggestions = suggestListings(me, [me, ...neighbours], myLive);
   return {
     me,
     neighbours,
     listings: live.map((l) => ({ ...l, seller_name: sellers.get(l.seller_shop_id)!.name, distance_km: sellers.get(l.seller_shop_id)!.distance_km })),
     myListings: myLive.filter((l) => l.status === "active" || Date.parse(l.created_at) >= now.getTime() - 7 * DAY_MS),
     recommendations: recommendDeals(me, live, sellers, now).filter((r) => !alreadyAsked.has(r.listing.id)),
-    suggestions: suggestListings(me, [me, ...neighbours], myLive),
+    suggestions,
+    sellable: sellableStock(me, deals, myLive, suggestions, now),
     incoming: deals.filter((d) => d.seller_shop_id === shop.id && d.status === "requested"),
     outgoing,
     pastDeals: deals.filter((d) => d.status !== "requested").slice(0, 15),

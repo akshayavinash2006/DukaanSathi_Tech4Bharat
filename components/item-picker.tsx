@@ -1,9 +1,10 @@
 "use client";
 
-import { ArrowLeft, Check, Loader2, Minus, PackagePlus, Plus, Search, ShoppingCart, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, Loader2, Minus, PackagePlus, Plus, Search, ShoppingCart, Tag, Trash2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { t, type Key } from "@/lib/i18n";
+import { t, tn, type Key } from "@/lib/i18n";
+import type { SellableItem } from "@/lib/marketplace";
 import type { Category, Lang } from "@/lib/types";
 import { cn, inr } from "@/lib/util";
 import { api } from "./actions";
@@ -11,7 +12,8 @@ import { btn, input } from "./ui";
 
 // A Hevy-style item picker: search or browse the catalog, tick several items, then set quantities
 // (and price/expiry for stock) on one screen. Used for adding stock by hand and for adding items to a
-// draft order. Orders still only ever become drafts that the owner approves.
+// draft order, and (market mode) for listing any in-stock item on the neighbour market. Orders still only
+// ever become drafts that the owner approves; listings go through the same checks as suggested ones.
 
 const CATEGORIES: Category[] = [
   "staples",
@@ -70,22 +72,69 @@ interface NewLine {
   expiry: string;
 }
 
-type Mode = "stock" | "order";
+type Mode = "stock" | "order" | "market";
 
-export function ItemPickerButton({ mode, lang: L = "en", suppliers = [], className }: { mode: Mode; lang?: Lang; suppliers?: SupplierOption[]; className?: string }) {
+const TITLE: Record<Mode, Key> = { stock: "ip_titleStock", order: "ip_titleOrder", market: "mk_title" };
+const BLOCKED: Record<NonNullable<SellableItem["blocked"]>, Key> = { listed: "mk_listed", promised: "mk_promised", expiring: "mk_expiring" };
+
+/** An in-stock item as a picker row (market mode filters these locally; there is no catalog search). */
+function stockHit(i: SellableItem): Hit {
+  return {
+    id: i.sku_id,
+    name: i.name,
+    brand: i.brand,
+    category: i.category,
+    sub: "",
+    pack: i.pack,
+    mrp: i.mrp,
+    cost: i.unit_cost,
+    case_qty: 1,
+    stocked: true,
+    recent: false,
+    last_cost: i.unit_cost,
+    price_known: true,
+    supplier_id: null,
+  };
+}
+
+function matchesStock(i: SellableItem, q: string, cat: Category | null): boolean {
+  if (cat && i.category !== cat) return false;
+  const hay = `${i.name} ${i.brand}`.toLowerCase();
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((w) => hay.includes(w));
+}
+
+export function ItemPickerButton({
+  mode,
+  lang: L = "en",
+  suppliers = [],
+  stockItems = [],
+  className,
+}: {
+  mode: Mode;
+  lang?: Lang;
+  suppliers?: SupplierOption[];
+  /** Market mode: the shop's in-stock items (from loadMarket). */
+  stockItems?: SellableItem[];
+  className?: string;
+}) {
   const [open, setOpen] = useState(false);
+  const Icon = mode === "stock" ? PackagePlus : mode === "order" ? ShoppingCart : Tag;
   return (
     <>
       <button type="button" className={className ?? btn.secondary} onClick={() => setOpen(true)}>
-        {mode === "stock" ? <PackagePlus className="h-4 w-4" /> : <ShoppingCart className="h-4 w-4" />}
-        {t(mode === "stock" ? "ip_addStock" : "ip_addItems", L)}
+        <Icon className="h-4 w-4" />
+        {t(mode === "stock" ? "ip_addStock" : mode === "order" ? "ip_addItems" : "mk_addItem", L)}
       </button>
-      {open && <ItemPicker mode={mode} lang={L} suppliers={suppliers} onClose={() => setOpen(false)} />}
+      {open && <ItemPicker mode={mode} lang={L} suppliers={suppliers} stockItems={stockItems} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: Lang; suppliers: SupplierOption[]; onClose: () => void }) {
+function ItemPicker({ mode, lang: L, suppliers, stockItems, onClose }: { mode: Mode; lang: Lang; suppliers: SupplierOption[]; stockItems: SellableItem[]; onClose: () => void }) {
   const router = useRouter();
   const [step, setStep] = useState<"pick" | "details">("pick");
   const [q, setQ] = useState("");
@@ -103,9 +152,17 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const reqId = useRef(0);
+  const sellById = useMemo(() => new Map(stockItems.map((i) => [i.sku_id, i])), [stockItems]);
 
   const load = useCallback(
     async (offset: number) => {
+      if (mode === "market") {
+        // Only what's on the shelf: filtered here, no catalog search.
+        const found = stockItems.filter((i) => matchesStock(i, q.trim(), cat)).map(stockHit);
+        setHits(found);
+        setTotal(found.length);
+        return;
+      }
       const id = ++reqId.current;
       setLoading(true);
       setError(null);
@@ -133,7 +190,7 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
     },
     // aisles is only needed once; leaving it out keeps typing from re-triggering on its arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [q, cat, sub],
+    [q, cat, sub, mode, stockItems],
   );
 
   useEffect(() => {
@@ -159,10 +216,12 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
       if (next.has(h.id)) next.delete(h.id);
       else {
         const known = h.last_cost ?? (h.cost > 0 ? h.cost : null);
+        const sell = sellById.get(h.id);
+        if (mode === "market" && (!sell || sell.blocked)) return m;
         next.set(h.id, {
           hit: h,
           qty: mode === "order" ? Math.max(1, h.case_qty) : 1,
-          price: known ? String(known) : "",
+          price: mode === "market" && sell ? String(sell.suggested_price) : known ? String(known) : "",
           expiry: "",
           supplier: h.supplier_id ?? "",
         });
@@ -195,7 +254,14 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
   };
   // Orders: a known price comes from the server (last bill or catalog); only unknown ones are typed.
   const needsPrice = (l: Line) => mode === "stock" || !l.hit.price_known;
-  const missingPrice = lines.some((l) => !l.hit.price_known && !num(l.price)) || fresh.some((f) => !num(f.price));
+  // Market: the price must sit between 40% of cost and cost, and the quantity within what's free to sell.
+  const badListing = (l: Line) => {
+    const sell = sellById.get(l.hit.id);
+    const p = num(l.price);
+    return !sell || p < sell.min_price || p > sell.max_price || l.qty < 1 || l.qty > sell.free;
+  };
+  const marketProblem = mode === "market" && lines.some(badListing);
+  const missingPrice = mode !== "market" && (lines.some((l) => !l.hit.price_known && !num(l.price)) || fresh.some((f) => !num(f.price)));
   const sum = Math.round(lines.reduce((s, l) => s + l.qty * (num(l.price) || l.hit.last_cost || l.hit.cost || 0), 0) + fresh.reduce((s, f) => s + f.qty * num(f.price), 0));
   const subs = useMemo(() => aisles.find((a) => a.category === cat)?.subs ?? [], [aisles, cat]);
   const supplierName = supplier === "__other" ? otherSupplier.trim() : supplier;
@@ -213,7 +279,29 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
     setBusy(true);
     setError(null);
     try {
-      if (mode === "stock") {
+      if (mode === "market") {
+        // One listing per item, through the same API and checks as suggested listings. Keep going past a
+        // failure so one bad line doesn't block the rest; whatever failed stays in the list to fix.
+        const failed: string[] = [];
+        const listedIds: string[] = [];
+        for (const l of lines) {
+          try {
+            await api("/api/market/listings", { body: { sku_id: l.hit.id, qty: l.qty, unit_price: num(l.price) } });
+            listedIds.push(l.hit.id);
+          } catch (e) {
+            failed.push(`${l.hit.name}: ${(e as Error).message}`);
+          }
+        }
+        if (failed.length) {
+          setPicked((m) => {
+            const next = new Map(m);
+            for (const id of listedIds) next.delete(id);
+            return next;
+          });
+          if (listedIds.length) router.refresh();
+          throw new Error(failed.join("\n"));
+        }
+      } else if (mode === "stock") {
         await api("/api/scan/commit", {
           body: {
             kind: "distributor_bill",
@@ -263,7 +351,7 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
       onClick={() => !busy && onClose()}
       role="dialog"
       aria-modal="true"
-      aria-label={t(mode === "stock" ? "ip_titleStock" : "ip_titleOrder", L)}
+      aria-label={t(TITLE[mode], L)}
     >
       <div
         className="rise flex h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-line bg-surface sm:h-[85vh] sm:rounded-3xl"
@@ -282,7 +370,7 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
               <ArrowLeft className="h-5 w-5" />
             </button>
           ) : null}
-          <div className="min-w-0 flex-1 truncate font-semibold">{t(mode === "stock" ? "ip_titleStock" : "ip_titleOrder", L)}</div>
+          <div className="min-w-0 flex-1 truncate font-semibold">{t(TITLE[mode], L)}</div>
           <button type="button" onClick={onClose} disabled={busy} className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-ink-3 hover:bg-surface-2" aria-label="Close">
             <X className="h-5 w-5" />
           </button>
@@ -297,9 +385,9 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
                   autoFocus
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
-                  placeholder={t("ip_search", L)}
+                  placeholder={t(mode === "market" ? "mk_search" : "ip_search", L)}
                   className="w-full bg-transparent outline-none placeholder:text-ink-3"
-                  aria-label={t("ip_search", L)}
+                  aria-label={t(mode === "market" ? "mk_search" : "ip_search", L)}
                 />
                 {loading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink-3" />}
               </label>
@@ -333,20 +421,36 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
               ))}
               {hits.map((h) => {
                 const on = picked.has(h.id);
+                const sell = mode === "market" ? sellById.get(h.id) : undefined;
+                const blocked = sell?.blocked ?? null;
                 return (
                   <li key={h.id}>
                     <button
                       type="button"
                       onClick={() => toggle(h)}
                       aria-pressed={on}
-                      className={cn("flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition", on ? "bg-brand-soft" : "hover:bg-surface-2")}
+                      disabled={!!blocked}
+                      className={cn(
+                        "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50",
+                        on ? "bg-brand-soft" : "hover:bg-surface-2",
+                      )}
                     >
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-medium">{h.name}</div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-3">
-                          <span className="tabular">{packLabel(h, L)}</span>
-                          {h.stocked && <span className="font-semibold text-good-text">{t("ip_inStock", L)}</span>}
-                          {!h.stocked && h.recent && <span className="font-semibold text-ink-2">{t("ip_orderedBefore", L)}</span>}
+                          {sell ? (
+                            <>
+                              <span className="tabular">{t("mk_free", L, { n: sell.free })}</span>
+                              <span className="tabular">{t("mk_cost", L, { x: inr(sell.unit_cost, { decimals: 2 }) })}</span>
+                              {blocked && <span className="font-semibold text-warning-text">{t(BLOCKED[blocked], L)}</span>}
+                            </>
+                          ) : (
+                            <>
+                              <span className="tabular">{packLabel(h, L)}</span>
+                              {h.stocked && <span className="font-semibold text-good-text">{t("ip_inStock", L)}</span>}
+                              {!h.stocked && h.recent && <span className="font-semibold text-ink-2">{t("ip_orderedBefore", L)}</span>}
+                            </>
+                          )}
                         </div>
                       </div>
                       <span
@@ -361,7 +465,9 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
                   </li>
                 );
               })}
-              {!loading && hits.length === 0 && <li className="px-3 py-8 text-center text-sm text-ink-3">{t("ip_noResults", L)}</li>}
+              {!loading && hits.length === 0 && (
+                <li className="px-3 py-8 text-center text-sm text-ink-3">{t(mode === "market" && !stockItems.length ? "mk_noStock" : "ip_noResults", L)}</li>
+              )}
               {mode === "stock" && q.trim().length >= 2 && !loading && (
                 <li>
                   <button
@@ -414,14 +520,22 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
                   key={l.hit.id}
                   L={L}
                   name={l.hit.name}
-                  meta={packLabel(l.hit, L)}
+                  meta={
+                    mode === "market" && sellById.get(l.hit.id)
+                      ? t("mk_range", L, {
+                          n: sellById.get(l.hit.id)!.free,
+                          a: inr(sellById.get(l.hit.id)!.min_price),
+                          b: inr(sellById.get(l.hit.id)!.max_price, { decimals: 2 }),
+                        })
+                      : packLabel(l.hit, L)
+                  }
                   qty={l.qty}
                   caseQty={l.hit.case_qty}
-                  onQty={(qty) => setLine(l.hit.id, { qty })}
-                  price={needsPrice(l) ? l.price : null}
+                  onQty={(qty) => setLine(l.hit.id, { qty: mode === "market" ? Math.min(qty, sellById.get(l.hit.id)?.free ?? qty) : qty })}
+                  price={needsPrice(l) || mode === "market" ? l.price : null}
                   priceHint={mode === "order" ? undefined : l.hit.last_cost ? undefined : l.hit.cost > 0 ? undefined : t("ip_noPrice", L)}
                   fixedPrice={needsPrice(l) ? null : (l.hit.last_cost ?? l.hit.cost)}
-                  priceMissing={!l.hit.price_known && !num(l.price)}
+                  priceMissing={mode === "market" ? badListing(l) : !l.hit.price_known && !num(l.price)}
                   onPrice={(price) => setLine(l.hit.id, { price })}
                   expiry={mode === "stock" ? l.expiry : null}
                   onExpiry={(expiry) => setLine(l.hit.id, { expiry })}
@@ -472,11 +586,13 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
                 />
               ))}
               {mode === "order" && <p className="text-xs text-ink-3">{t("ip_orderNote", L)}</p>}
+              {mode === "market" && <p className="text-xs text-ink-3">{t("mk_note", L)}</p>}
             </div>
 
             <div className="space-y-2 border-t border-line p-4">
               {missingPrice && <p className="text-xs font-medium text-warning-text">{t("ip_priceNeeded", L)}</p>}
-              {error && <p className="text-sm text-critical">{error}</p>}
+              {marketProblem && <p className="text-xs font-medium text-warning-text">{t("mk_priceRule", L)}</p>}
+              {error && <p className="text-sm whitespace-pre-line text-critical">{error}</p>}
               <div className="flex items-center justify-between text-sm">
                 <span className="text-ink-3">{t("ip_total", L)}</span>
                 <span className="tabular text-lg font-semibold">{inr(sum)}</span>
@@ -484,11 +600,15 @@ function ItemPicker({ mode, lang: L, suppliers, onClose }: { mode: Mode; lang: L
               <button
                 type="button"
                 className={btn.primary + " w-full"}
-                disabled={busy || done || !count || missingPrice || (mode === "stock" && !supplierName) || lines.some((l) => l.qty <= 0) || fresh.some((f) => f.qty <= 0)}
+                disabled={busy || done || !count || missingPrice || marketProblem || (mode === "stock" && !supplierName) || lines.some((l) => l.qty <= 0) || fresh.some((f) => f.qty <= 0)}
                 onClick={save}
               >
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-                {done ? t(mode === "stock" ? "ip_stockDone" : "ip_orderDone", L) : t(mode === "stock" ? "ip_saveStock" : "ip_saveOrder", L)}
+                {done
+                  ? t(mode === "stock" ? "ip_stockDone" : mode === "order" ? "ip_orderDone" : "mk_done", L)
+                  : mode === "market"
+                    ? tn(count, "mk_saveOne", "mk_save", L)
+                    : t(mode === "stock" ? "ip_saveStock" : "ip_saveOrder", L)}
               </button>
             </div>
           </>

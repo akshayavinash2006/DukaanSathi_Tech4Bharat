@@ -3,6 +3,7 @@ import Link from "next/link";
 import { DirectionsButton } from "@/components/directions";
 import { DealActions, PublishListing, RequestDeal, WithdrawListing } from "@/components/market";
 import { TransportButton } from "@/components/transport";
+import { ItemPickerButton } from "@/components/item-picker";
 import { Badge, Card, Empty, SectionTitle } from "@/components/ui";
 import { getStore } from "@/lib/db";
 import { t, tn, type Key } from "@/lib/i18n";
@@ -75,12 +76,15 @@ export default async function MarketPage() {
             </span>
           </p>
         </div>
-        {saving > 0 && (
-          <div className="shrink-0 text-right">
-            <div className="text-xs text-ink-3">{t("youCouldSave", L)}</div>
-            <div className="tabular text-lg font-semibold text-good-text">{inr(saving)}</div>
-          </div>
-        )}
+        <div className="flex shrink-0 items-end gap-3">
+          <ItemPickerButton mode="market" lang={L} stockItems={m.sellable} />
+          {saving > 0 && (
+            <div className="shrink-0 text-right">
+              <div className="text-xs text-ink-3">{t("youCouldSave", L)}</div>
+              <div className="tabular text-lg font-semibold text-good-text">{inr(saving)}</div>
+            </div>
+          )}
+        </div>
       </div>
 
       {unsettled}
