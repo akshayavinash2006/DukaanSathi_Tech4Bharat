@@ -6,8 +6,12 @@ import { useState } from "react";
 import { t } from "@/lib/i18n";
 import type { Lang } from "@/lib/types";
 import { cn, inr } from "@/lib/util";
-import { api } from "./actions";
+import { ApiError, api } from "./actions";
 import { btn } from "./ui";
+
+function isStale(e: unknown): boolean {
+  return e instanceof ApiError && (e.code === "bad_transition" || e.code === "not_allowed");
+}
 
 function useAction() {
   const router = useRouter();
@@ -21,6 +25,10 @@ function useAction() {
       router.refresh();
     } catch (e) {
       setError((e as Error).message);
+      // The page was out of date: the listing or deal is gone, changed, or belongs to a shop this
+      // session no longer has open (demo reset, or a shop switch in another tab). Reload the data
+      // so the stale row goes away instead of failing the same way on every click.
+      if (isStale(e)) router.refresh();
     } finally {
       setBusy(null);
     }

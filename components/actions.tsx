@@ -12,8 +12,23 @@ export async function api<T = unknown>(url: string, init: { method?: string; bod
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as { error?: string }).error ?? `Request failed (${res.status})`);
+  if (!res.ok) {
+    const body = data as { error?: string; code?: string };
+    throw new ApiError(body.error ?? `Request failed (${res.status})`, res.status, body.code);
+  }
   return data as T;
+}
+
+/** A failed API call, keeping the HTTP status and the guardrail code (when the server sent one). */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
 }
 
 export function CreateDraftButton({ label, disabled, variant = "primary" }: { label: string; disabled?: boolean; variant?: "primary" | "cta" }) {
