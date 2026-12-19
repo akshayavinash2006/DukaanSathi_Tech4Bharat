@@ -1,4 +1,4 @@
-import { CATALOG } from "@/data/catalog";
+import { knownSkus } from "./catalog";
 import type { Store } from "./db/store";
 import {
   applicableFestivals,
@@ -127,7 +127,10 @@ export function computeSnapshot(input: {
   now: Date;
 }): ShopSnapshot {
   const { shop, custom, aliases, distributors, batches, events, credit, orders, now } = input;
-  const allSkus: Sku[] = [...CATALOG, ...custom];
+  // Core + custom + the catalog items this shop has touched. Not the whole master catalog: this list
+  // feeds the bill matcher, the planner and the photo-reading prompt.
+  const touched = [...batches.map((b) => b.sku_id), ...events.map((e) => e.sku_id), ...orders.flatMap((o) => o.items.map((i) => i.sku_id)), ...aliases.map((a) => a.sku_id)];
+  const allSkus: Sku[] = knownSkus(custom, touched);
   const skuMap = new Map(allSkus.map((s) => [s.id, s]));
   const distMap = new Map(distributors.map((d) => [d.id, d]));
   const batchesBySku = groupBy(batches, (b) => b.sku_id);

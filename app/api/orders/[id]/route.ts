@@ -8,7 +8,12 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("approve") }),
   z.object({ action: z.literal("reject") }),
   z.object({ action: z.literal("cancel") }),
-  z.object({ action: z.literal("edit"), items: z.array(z.object({ sku_id: z.string().max(80), qty: z.number().int().min(0).max(5000) })).max(200) }),
+  z.object({
+    action: z.literal("edit"),
+    items: z.array(z.object({ sku_id: z.string().max(80), qty: z.number().int().min(0).max(5000) })).max(200),
+    // Only used for items with no known price; never overrides one.
+    prices: z.array(z.object({ sku_id: z.string().max(80), unit_cost: z.number().positive().max(100000) })).max(200).optional(),
+  }),
 ]);
 
 /** The owner's decision. The session cookie identifies the owner of this shop. */
@@ -19,7 +24,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const { id } = await params;
     const body = Body.parse(await req.json());
     const store = getStore();
-    const order = body.action === "edit" ? await editDraft(store, s.shop.id, id, body.items) : await decideOrder(store, s.shop.id, id, body.action, "owner");
+    const order = body.action === "edit" ? await editDraft(store, s.shop.id, id, body.items, body.prices) : await decideOrder(store, s.shop.id, id, body.action, "owner");
     return Response.json({ order });
   } catch (e) {
     return errorResponse(e);

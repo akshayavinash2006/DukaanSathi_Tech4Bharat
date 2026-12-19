@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { CATALOG } from "@/data/catalog";
+import { catalogSku } from "./catalog";
 import { isNeighbour } from "./cluster";
 import { directionsBetween, type Directions } from "./directions";
 import type { Store } from "./db/store";
@@ -250,7 +250,7 @@ export interface TransportView {
 }
 
 const skuFor = async (store: Store, shopId: string, skuId: string, name: string) =>
-  CATALOG.find((s) => s.id === skuId) ?? (await store.listCustomSkus(shopId)).find((s) => s.id === skuId) ?? { pack: "", name };
+  catalogSku(skuId) ?? (await store.listCustomSkus(shopId)).find((s) => s.id === skuId) ?? { pack: "", name };
 
 async function loadDeal(store: Store, shopId: string, dealId: string) {
   const deal = await store.getDeal(dealId);

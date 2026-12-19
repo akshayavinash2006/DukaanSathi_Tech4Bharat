@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { vi, describe, expect, it } from "vitest";
+
+vi.mock("server-only", () => ({}));
 import { CATALOG } from "@/data/catalog";
 import { MemoryStore } from "@/lib/db/memory";
 import { batchRisks, computeSkuStats, festivalMultiplier, forecastDemand } from "@/lib/forecast";

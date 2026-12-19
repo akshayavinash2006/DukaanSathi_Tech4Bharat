@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { vi, afterAll, beforeAll, describe, expect, it } from "vitest";
+
+vi.mock("server-only", () => ({}));
 import { directionsBetween } from "@/lib/directions";
 import type { Shop } from "@/lib/types";
 

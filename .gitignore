@@ -48,3 +48,16 @@ next-env.d.ts
 /test-results/
 /blob-report/
 /.lighthouseci/
+
+# brag video renders (compositions and plan are kept)
+brag-output/**/*.mp4
+brag-output/**/*.jpg
+brag-output/work/frames-*/
+brag-output/work/clips/
+brag-output/work/stills/
+
+# Demo video recordings (scripts/demo-video)
+demo-video/
+
+# Raw catalog source dumps (only data/catalog-master.ts is committed)
+/data/sources/

@@ -5,6 +5,7 @@ import { CreateDraftButton } from "@/components/actions";
 import { DirectionsButton } from "@/components/directions";
 import { TransportButton } from "@/components/transport";
 import { CountUp } from "@/components/count-up";
+import { ItemPickerButton } from "@/components/item-picker";
 import { OrderCard } from "@/components/order-card";
 import { CloseJoint, JoinItem, ShareJoint } from "@/components/share-joint";
 import { Badge, Card, Empty, SectionTitle } from "@/components/ui";
@@ -47,13 +48,16 @@ export default async function OrdersPage() {
           <h1 className="text-2xl font-semibold tracking-tight">{t("ordersTitle", L)}</h1>
           {snap.pending.length > 0 && <p className="tabular text-sm text-ink-3">{t("toApprove", L, { n: snap.pending.length, x: inr(pendingTotal) })}</p>}
         </div>
-        <div className="text-right">
-          <div className="text-xs text-ink-3">
-            {t("budgetLeft", L)}
-            {snap.pending.length > 0 && ` (${t("afterDrafts", L)})`}
-          </div>
-          <div className="tabular text-lg font-semibold text-brand">
-            <CountUp value={leftAfterDrafts} prefix="₹" />
+        <div className="flex items-end gap-3">
+          <ItemPickerButton mode="order" lang={L} />
+          <div className="text-right">
+            <div className="text-xs text-ink-3">
+              {t("budgetLeft", L)}
+              {snap.pending.length > 0 && ` (${t("afterDrafts", L)})`}
+            </div>
+            <div className="tabular text-lg font-semibold text-brand">
+              <CountUp value={leftAfterDrafts} prefix="₹" />
+            </div>
           </div>
         </div>
       </div>

@@ -7,6 +7,7 @@ import { t, type Key } from "@/lib/i18n";
 import type { Lang } from "@/lib/types";
 import { cn, inr } from "@/lib/util";
 import { api } from "./actions";
+import { ItemPickerButton } from "./item-picker";
 import { Badge, btn, input } from "./ui";
 
 export interface InvRow {
@@ -48,7 +49,7 @@ function rate(v: number, L: Lang) {
   return "—";
 }
 
-export function InventoryList({ rows, initialStatus, lang: L = "en" }: { rows: InvRow[]; initialStatus: string; lang?: Lang }) {
+export function InventoryList({ rows, initialStatus, lang: L = "en", suppliers = [] }: { rows: InvRow[]; initialStatus: string; lang?: Lang; suppliers?: string[] }) {
   const [filter, setFilter] = useState(FILTERS.some((f) => f.id === initialStatus) ? initialStatus : "all");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
@@ -75,8 +76,11 @@ export function InventoryList({ rows, initialStatus, lang: L = "en" }: { rows: I
   return (
     <div className="space-y-4">
       <div className="rise flex items-end justify-between">
-        <h1 className="text-2xl font-semibold tracking-tight">{t("stockTitle", L)}</h1>
-        <span className="tabular text-sm text-ink-3">{rows.length === 1 ? t("item", L) : t("items", L, { n: rows.length })}</span>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("stockTitle", L)}</h1>
+          <span className="tabular text-sm text-ink-3">{rows.length === 1 ? t("item", L) : t("items", L, { n: rows.length })}</span>
+        </div>
+        <ItemPickerButton mode="stock" lang={L} suppliers={suppliers} />
       </div>
       <label className="rise flex items-center gap-2.5 rounded-2xl paper px-3.5 py-3 transition focus-within:bg-brand-soft" style={{ ["--d" as string]: "40ms" }}>
         <Search className="h-4 w-4 text-ink-3" />

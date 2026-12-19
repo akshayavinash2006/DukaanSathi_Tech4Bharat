@@ -1,4 +1,5 @@
 import { CATALOG } from "@/data/catalog";
+import { knownSkus, masterSku } from "./catalog";
 import type { Store } from "./db/store";
 import { GuardrailError } from "./guardrails";
 import { normalizeName, similarity, SkuMatcher, type MatchResult } from "./sku-match";
@@ -46,8 +47,10 @@ export function purchaseTime(billDate: string | null | undefined, now = new Date
   return Number.isNaN(t.getTime()) || t > now ? now : t;
 }
 
+/** Core + custom + catalog items the shop has stocked or named (see knownSkus). */
 async function allSkus(store: Store, shopId: string): Promise<Sku[]> {
-  return [...CATALOG, ...(await store.listCustomSkus(shopId))];
+  const [custom, batches, aliases] = await Promise.all([store.listCustomSkus(shopId), store.listBatches(shopId), store.listAliases(shopId)]);
+  return knownSkus(custom, [...batches.map((b) => b.sku_id), ...aliases.map((a) => a.sku_id)]);
 }
 
 export async function getMatcher(store: Store, shopId: string): Promise<SkuMatcher> {
@@ -114,7 +117,8 @@ export async function commitBill(store: Store, shopId: string, input: BillInput,
   for (const line of input.lines) {
     const qty = Math.round(Number(line.qty));
     if (!Number.isFinite(qty) || qty <= 0) continue;
-    let sku = line.sku_id ? skuMap.get(line.sku_id) : undefined;
+    // A catalog item picked by hand may be new to this shop.
+    let sku = line.sku_id ? (skuMap.get(line.sku_id) ?? masterSku(line.sku_id)) : undefined;
     if (!sku && line.new_item) {
       const unit = line.unit_cost ?? 0;
       sku = {
@@ -218,7 +222,7 @@ export async function recordStockEvents(
       out.push({ input: it.name, type: it.type, qty: 0, matched: null, confidence: "low", alternatives: [], problem: "zero_qty" });
       continue;
     }
-    let sku = it.sku_id ? skus.get(it.sku_id) : undefined;
+    let sku = it.sku_id ? (skus.get(it.sku_id) ?? masterSku(it.sku_id)) : undefined;
     let res: MatchResult | null = null;
     // A caller that names a sku_id already picked the item. If that id is gone, don't guess a
     // different item from the raw name: report it unmatched instead.

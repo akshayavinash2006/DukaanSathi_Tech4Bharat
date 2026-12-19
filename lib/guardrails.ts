@@ -56,11 +56,17 @@ export function budgetView(shop: Shop, credit: CreditEntry[], orders: Order[], n
 
 const MAX_QTY = 5000;
 
-/** Prices come from our catalog / last bill, never from the model. */
+/**
+ * Prices come from the shop's last bill or our catalog, never from the model. `ownerPrices` is what the
+ * owner typed in the app for an item with no known price (some catalog items have none); it is never
+ * used to override a known price. A line with no price at all is refused: a ₹0 line would slip past
+ * the budget check.
+ */
 export function priceItems(
-  items: { sku_id: string; qty: number; reason?: string; unit_cost?: number }[],
+  items: { sku_id: string; qty: number; reason?: string }[],
   skus: Map<string, Sku>,
   lastCost: Map<string, number> = new Map(),
+  ownerPrices: Map<string, number> = new Map(),
 ): OrderItem[] {
   if (!items.length) throw new GuardrailError("Order has no items", "invalid_item");
   // The same item twice (e.g. the agent heard it in two phrases) becomes one line with the summed quantity.
@@ -75,11 +81,15 @@ export function priceItems(
     const qty = Math.round(Number(it.qty));
     if (!Number.isFinite(qty) || qty <= 0 || qty > MAX_QTY)
       throw new GuardrailError(`Invalid quantity for ${sku.name}: ${it.qty}`, "invalid_item");
+    const known = lastCost.get(sku.id) || (sku.cost > 0 ? sku.cost : 0);
+    const typed = ownerPrices.get(sku.id) ?? 0;
+    const unit_cost = known > 0 ? known : Number.isFinite(typed) && typed > 0 && typed <= 100000 ? Math.round(typed * 100) / 100 : 0;
+    if (!(unit_cost > 0)) throw new GuardrailError(`We don't know the price of ${sku.name} yet. Enter what you pay for one.`, "invalid_item");
     return {
       sku_id: sku.id,
       name: sku.name,
       qty,
-      unit_cost: lastCost.get(sku.id) ?? sku.cost,
+      unit_cost,
       reason: it.reason ?? "",
     };
   });

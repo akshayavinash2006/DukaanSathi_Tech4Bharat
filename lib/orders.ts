@@ -9,8 +9,9 @@ import {
   orderTotal,
   priceItems,
 } from "./guardrails";
+import { withCatalogItems } from "./catalog";
 import { buildSnapshot, type ShopSnapshot } from "./snapshot";
-import { isMarketOrder, type Actor, type Order, type OrderItem } from "./types";
+import { isMarketOrder, type Actor, type Order, type OrderItem, type Sku } from "./types";
 import { withShopLock } from "./shop-lock";
 import { groupBy, uid } from "./util";
 
@@ -30,6 +31,17 @@ function mergeItems(a: OrderItem[], b: OrderItem[]): OrderItem[] {
 export interface DraftRequest {
   items?: { sku_id: string; qty: number; reason?: string }[]; // omit to use the planner's lines
   note?: string;
+  /** Owner-typed unit prices, from the app only, for items with no known price. Never overrides one. */
+  prices?: { sku_id: string; unit_cost: number }[];
+}
+
+/** The supplier a line goes to: who the shop last bought it from, else whoever carries its category. */
+function distributorKey(snap: ShopSnapshot, skus: Map<string, Sku>, skuId: string): string {
+  const row = snap.inventory.find((r) => r.sku.id === skuId);
+  if (row) return row.distributor?.id ?? "wholesale";
+  const sku = skus.get(skuId);
+  const d = (sku && snap.distributors.find((x) => x.categories.includes(sku.category))) || snap.distributors.find((x) => x.kind === "wholesale");
+  return d?.id ?? "wholesale";
 }
 
 /**
@@ -42,7 +54,9 @@ export function createDraftOrders(store: Store, snap: ShopSnapshot, actor: Actor
     const planned = req.items?.length ? req.items : snap.plan.lines.map((l) => ({ sku_id: l.sku_id, qty: l.qty, reason: l.reason }));
     if (!planned.length) return [];
 
-    const priced = priceItems(planned, snap.skuMap, snap.lastCost);
+    // Items picked from the catalog may be new to this shop.
+    const skus = withCatalogItems(snap.skuMap, planned.map((p) => p.sku_id));
+    const priced = priceItems(planned, skus, snap.lastCost, new Map((req.prices ?? []).map((p) => [p.sku_id, p.unit_cost])));
     const total = orderTotal(priced);
     // Re-read drafts inside the lock: the snapshot may predate a draft made a moment ago.
     const pendingNow = (await store.listOrders(snap.shop.id)).filter((o) => o.status === "pending_approval");
@@ -51,10 +65,7 @@ export function createDraftOrders(store: Store, snap: ShopSnapshot, actor: Actor
     const pendingValue = pendingNow.reduce((s, o) => s + o.total, 0);
     assertWithinBudget(total + pendingValue, snap.budget, pendingValue ? "This order plus your other drafts" : "This order");
 
-    const byDist = groupBy(priced, (it) => {
-      const row = snap.inventory.find((r) => r.sku.id === it.sku_id);
-      return row?.distributor?.id ?? "wholesale";
-    });
+    const byDist = groupBy(priced, (it) => distributorKey(snap, skus, it.sku_id));
     const now = new Date().toISOString();
     const orders: Order[] = [];
     for (const [distId, items] of byDist) {
@@ -123,11 +134,11 @@ async function decideOrderLocked(store: Store, shopId: string, orderId: string, 
 }
 
 /** Owner edits quantities on a draft. Prices are re-derived; budget re-checked. */
-export function editDraft(store: Store, shopId: string, orderId: string, items: { sku_id: string; qty: number }[]): Promise<Order> {
-  return withShopLock(shopId, () => editDraftLocked(store, shopId, orderId, items));
+export function editDraft(store: Store, shopId: string, orderId: string, items: { sku_id: string; qty: number }[], prices: { sku_id: string; unit_cost: number }[] = []): Promise<Order> {
+  return withShopLock(shopId, () => editDraftLocked(store, shopId, orderId, items, prices));
 }
 
-async function editDraftLocked(store: Store, shopId: string, orderId: string, items: { sku_id: string; qty: number }[]): Promise<Order> {
+async function editDraftLocked(store: Store, shopId: string, orderId: string, items: { sku_id: string; qty: number }[], prices: { sku_id: string; unit_cost: number }[]): Promise<Order> {
   const order = await store.getOrder(orderId);
   if (!order || order.shop_id !== shopId) throw new GuardrailError("Order not found", "not_allowed");
   if (order.status !== "pending_approval") throw new GuardrailError("Only drafts can be edited", "bad_transition");
@@ -136,7 +147,11 @@ async function editDraftLocked(store: Store, shopId: string, orderId: string, it
   const reasons = new Map(order.items.map((i) => [i.sku_id, i.reason]));
   const kept = items.filter((i) => i.qty > 0);
   if (!kept.length) return decideOrderLocked(store, shopId, orderId, "cancel", "owner");
-  const priced = priceItems(kept.map((i) => ({ ...i, reason: reasons.get(i.sku_id) ?? "added by owner" })), snap.skuMap, snap.lastCost);
+  // A price the owner typed earlier for a no-price item stays with the draft; a new one can be given.
+  const ownerPrices = new Map(order.items.map((i) => [i.sku_id, i.unit_cost]));
+  for (const p of prices) if (!ownerPrices.has(p.sku_id)) ownerPrices.set(p.sku_id, p.unit_cost);
+  const skus = withCatalogItems(snap.skuMap, kept.map((i) => i.sku_id));
+  const priced = priceItems(kept.map((i) => ({ ...i, reason: reasons.get(i.sku_id) ?? "added by owner" })), skus, snap.lastCost, ownerPrices);
   const total = orderTotal(priced);
   const otherPending = snap.pending.filter((o) => o.id !== orderId).reduce((s, o) => s + o.total, 0);
   assertWithinBudget(total + otherPending, snap.budget, otherPending ? "This draft plus your other drafts" : "This draft");
