@@ -189,6 +189,12 @@ export interface Order {
   joint_group_id: string | null;
   created_at: string;
   decided_at: string | null;
+  /**
+   * When the owner answered "did this order arrive?" (migration 0012). Unset on new orders, so
+   * inserts work before the migration is run. `receipt` says whether the goods were added to stock.
+   */
+  received_at?: string | null;
+  receipt?: "added" | "skipped" | null;
 }
 
 export interface SkuAlias {

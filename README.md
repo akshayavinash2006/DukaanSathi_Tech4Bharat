@@ -281,6 +281,7 @@ With no keys set, the app runs on an in-memory store seeded with three demo Kora
    | [0009_upi_payments.sql](supabase/migrations/0009_upi_payments.sql) | UPI payments and porter accounts |
    | [0010_privacy.sql](supabase/migrations/0010_privacy.sql) | DPDP Act consent records |
    | [0011_voice.sql](supabase/migrations/0011_voice.sql) | voice replies, five languages |
+   | [0012_order_receipts.sql](supabase/migrations/0012_order_receipts.sql) | "did this order arrive?" and add it to stock |
 
    Copy the project URL and the service-role (secret) key.
 2. **Gemini.** Create an API key at <https://aistudio.google.com/apikey>.

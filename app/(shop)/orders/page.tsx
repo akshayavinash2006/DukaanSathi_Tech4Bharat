@@ -7,12 +7,14 @@ import { TransportButton } from "@/components/transport";
 import { CountUp } from "@/components/count-up";
 import { ItemPickerButton } from "@/components/item-picker";
 import { OrderCard } from "@/components/order-card";
+import { ReceiveCard } from "@/components/receive-card";
 import { CloseJoint, JoinItem, ShareJoint } from "@/components/share-joint";
 import { Badge, Card, Empty, SectionTitle } from "@/components/ui";
 import { findJointOpportunities, findTransferOffers, nearbySnapshots } from "@/lib/cluster";
 import { getStore } from "@/lib/db";
 import { t, type Key } from "@/lib/i18n";
 import { jointFor, jointTotals } from "@/lib/joint";
+import { awaitingReceipt } from "@/lib/orders";
 import { requireShop } from "@/lib/session";
 import { isMarketOrder } from "@/lib/types";
 import { inr } from "@/lib/util";
@@ -30,6 +32,7 @@ export default async function OrdersPage() {
   const usualQty = (skuId: string) =>
     Math.max(snap.plan.lines.find((l) => l.sku_id === skuId)?.qty ?? 0, snap.pending.flatMap((o) => o.items).filter((i) => i.sku_id === skuId).reduce((s, i) => s + i.qty, 0));
   const openTill = (iso: string) => new Date(iso).toLocaleString(locale(L), { timeZone: "Asia/Kolkata", weekday: "short", hour: "numeric", minute: "2-digit" });
+  const toReceive = awaitingReceipt(snap.orders, snap.now);
   const history = snap.orders.filter((o) => o.status !== "pending_approval").slice(0, 15);
   // Market orders link to the deal, which names the seller to get directions to.
   const dealById = new Map(history.some(isMarketOrder) ? (await getStore().listDeals(shop.id)).map((d) => [d.id, d]) : []);
@@ -61,6 +64,20 @@ export default async function OrdersPage() {
           </div>
         </div>
       </div>
+
+      {toReceive.length > 0 && (
+        <div id="receive" className="scroll-mt-20 space-y-3">
+          {toReceive.map((o, i) => (
+            <div key={o.id} className="rise" style={{ ["--d" as string]: `${40 + i * 50}ms` }}>
+              <ReceiveCard
+                order={o}
+                lang={L}
+                approvedOn={new Date(o.decided_at ?? o.created_at).toLocaleDateString(locale(L), { timeZone: "Asia/Kolkata", day: "numeric", month: "short" })}
+              />
+            </div>
+          ))}
+        </div>
+      )}
 
       {snap.pending.length === 0 ? (
         <Card delay={60} className="space-y-3 text-center">

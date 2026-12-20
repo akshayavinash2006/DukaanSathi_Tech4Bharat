@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, ChevronDown, ChevronRight, Flame, Handshake, Hourglass, MessageCircle, PackageX, Sparkles, Tag, Turtle } from "lucide-react";
+import { ArrowRight, BookOpen, PackageCheck, ChevronDown, ChevronRight, Flame, Handshake, Hourglass, MessageCircle, PackageX, Sparkles, Tag, Turtle } from "lucide-react";
 import { locale } from "@/lib/lang";
 import Link from "next/link";
 import { CreateDraftButton } from "@/components/actions";
@@ -9,6 +9,7 @@ import { briefMarket, composeBrief } from "@/lib/brief";
 import { getStore } from "@/lib/db";
 import { t, tn } from "@/lib/i18n";
 import { loadMarket, type MarketView } from "@/lib/marketplace";
+import { awaitingReceipt } from "@/lib/orders";
 import { loadWeeklySales } from "@/lib/sales";
 import { requireShop } from "@/lib/session";
 import { buildSnapshot } from "@/lib/snapshot";
@@ -40,6 +41,7 @@ export default async function Dashboard() {
   const short = snap.inventory
     .filter((r) => r.status === "out" || r.status === "low")
     .sort((a, b) => b.stats.velocity * b.unit_cost - a.stats.velocity * a.unit_cost);
+  const toReceive = awaitingReceipt(snap.orders, snap.now);
   const pendingTotal = snap.pending.reduce((s, o) => s + o.total, 0);
   const suppliers = new Set(snap.plan.lines.map((l) => l.distributor_name)).size;
   const hour = Number(new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", hour12: false }));
@@ -92,6 +94,20 @@ export default async function Dashboard() {
           <ShelfTile icon={Turtle} label={t("slow", L)} value={inr(m.slow_stock_value)} tone="bg-surface-3 text-ink-2" href="/inventory?status=slow" />
         </div>
       </section>
+
+      {/* Approved orders that may have arrived: one tap on the Orders page adds them to stock */}
+      {toReceive.length > 0 && (
+        <Link href="/orders#receive" className="rise lift flex items-center gap-3 paper rounded-md bg-good-soft p-4 transition-transform" style={{ ["--d" as string]: "90ms" }}>
+          <span className="grid h-10 w-10 place-items-center rounded-md border-2 border-ink bg-white text-good-text">
+            <PackageCheck className="h-5 w-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">{tn(toReceive.length, "rc_bannerOne", "rc_bannerMany", L)}</span>
+            <span className="block truncate text-sm text-ink-2">{t("rc_bannerSub", L)}</span>
+          </span>
+          <ArrowRight className="h-5 w-5 text-good-text" />
+        </Link>
+      )}
 
       {/* Drafts waiting */}
       {snap.pending.length > 0 && (

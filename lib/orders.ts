@@ -9,11 +9,13 @@ import {
   orderTotal,
   priceItems,
 } from "./guardrails";
-import { withCatalogItems } from "./catalog";
+import { catalogSku, withCatalogItems } from "./catalog";
+import { isMissingSchema } from "./db";
+import { PublicError } from "./errors";
 import { buildSnapshot, defaultDistributor, type ShopSnapshot } from "./snapshot";
-import { isMarketOrder, type Actor, type Order, type OrderItem, type Sku } from "./types";
+import { isMarketOrder, type Actor, type Batch, type Order, type OrderItem, type Sku } from "./types";
 import { withShopLock } from "./shop-lock";
-import { groupBy, uid } from "./util";
+import { addDays, groupBy, istDate, round, uid } from "./util";
 
 /** Sum quantities per item, keeping the newest price and the first reason. */
 function mergeItems(a: OrderItem[], b: OrderItem[]): OrderItem[] {
@@ -167,4 +169,75 @@ async function editDraftLocked(store: Store, shopId: string, orderId: string, it
   const ok = await store.updateOrder(orderId, { items: priced, total }, "pending_approval");
   if (!ok) throw new GuardrailError("This order was already decided", "bad_transition");
   return { ...order, items: priced, total };
+}
+
+/** How long after approval an order keeps asking "did this arrive?". */
+export const RECEIVE_WINDOW_DAYS = 21;
+
+/**
+ * Approved orders the owner hasn't marked as arrived yet, oldest first. Market orders are left
+ * out: their stock moves on its own when the goods payment is confirmed (lib/payments.ts).
+ */
+export function awaitingReceipt(orders: Order[], now = new Date()): Order[] {
+  const since = now.getTime() - RECEIVE_WINDOW_DAYS * 86_400_000;
+  return orders
+    .filter((o) => o.status === "approved" && !o.received_at && !isMarketOrder(o) && Date.parse(o.decided_at ?? o.created_at) >= since)
+    .sort((a, b) => (a.decided_at ?? a.created_at).localeCompare(b.decided_at ?? b.created_at));
+}
+
+/**
+ * The owner says an approved order arrived. `items` is what actually came (defaults to the order
+ * as placed); each becomes a stock batch at the order's price, with expiry estimated from the
+ * item's shelf life, the same way a scanned bill without dates is handled. `items: []` or
+ * `skip` marks the order answered without adding anything ("already added" / "didn't come").
+ */
+export function receiveOrder(
+  store: Store,
+  shopId: string,
+  orderId: string,
+  opts: { items?: { sku_id: string; qty: number }[]; skip?: boolean } = {},
+  now = new Date(),
+): Promise<{ order: Order; added: number; units: number }> {
+  return withShopLock(shopId, async () => {
+    const order = await store.getOrder(orderId);
+    if (!order || order.shop_id !== shopId) throw new GuardrailError("Order not found", "not_allowed");
+    if (order.status !== "approved") throw new GuardrailError("Only approved orders can be received", "bad_transition");
+    if (isMarketOrder(order)) throw new GuardrailError("Neighbour market stock is added when you confirm the payment", "bad_transition");
+    if (order.received_at) throw new GuardrailError("This order was already marked as received", "bad_transition");
+
+    const ordered = new Map(order.items.map((i) => [i.sku_id, i]));
+    const got = opts.skip ? [] : (opts.items ?? order.items.map((i) => ({ sku_id: i.sku_id, qty: i.qty })));
+    const custom = new Map((await store.listCustomSkus(shopId)).map((s) => [s.id, s]));
+    const purchasedAt = now.toISOString();
+    const batches: Batch[] = [];
+    for (const g of got) {
+      const line = ordered.get(g.sku_id);
+      const qty = Math.round(g.qty);
+      if (!line || !Number.isFinite(qty) || qty <= 0) continue;
+      const sku = custom.get(g.sku_id) ?? catalogSku(g.sku_id);
+      batches.push({
+        id: uid("bat"),
+        shop_id: shopId,
+        sku_id: g.sku_id,
+        qty_in: qty,
+        unit_cost: round(line.unit_cost > 0 ? line.unit_cost : (sku?.cost ?? 0)),
+        expiry_date: sku ? istDate(addDays(now, sku.shelf_life_days)) : null,
+        purchased_at: purchasedAt,
+        bill_id: null,
+        distributor_id: order.distributor_id,
+      });
+    }
+    const receipt = batches.length ? "added" : "skipped";
+    // Mark first, so a failed write can never add the same goods twice.
+    let ok: boolean;
+    try {
+      ok = await store.updateOrder(order.id, { received_at: purchasedAt, receipt }, "approved");
+    } catch (e) {
+      if (isMissingSchema(e)) throw new PublicError("Receiving orders needs the database update in supabase/migrations/0012_order_receipts.sql");
+      throw e;
+    }
+    if (!ok) throw new GuardrailError("This order changed. Refresh and try again.", "bad_transition");
+    if (batches.length) await store.addBatches(batches);
+    return { order: { ...order, received_at: purchasedAt, receipt }, added: batches.length, units: batches.reduce((n, b) => n + b.qty_in, 0) };
+  });
 }
