@@ -30,7 +30,8 @@ const Body = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("sale"),
     sale_date: z.string().max(20).nullable().optional(),
-    lines: z.array(z.object({ sku_id: z.string().max(80), raw_name: z.string().max(120), qty: z.number().min(0).max(10000) })).max(200),
+    // unit_price: the price per unit printed on the customer's bill, when the owner kept one.
+    lines: z.array(z.object({ sku_id: z.string().max(80), raw_name: z.string().max(120), qty: z.number().min(0).max(10000), unit_price: z.number().min(0).max(100000).nullable().optional() })).max(200),
   }),
   z.object({
     kind: z.literal("khata"),
@@ -73,7 +74,7 @@ export async function POST(req: Request) {
       const res = await recordStockEvents(
         store,
         s.shop.id,
-        body.lines.filter((l) => l.qty > 0).map((l) => ({ name: l.raw_name, sku_id: l.sku_id, type: "sale" as const, qty: l.qty })),
+        body.lines.filter((l) => l.qty > 0).map((l) => ({ name: l.raw_name, sku_id: l.sku_id, type: "sale" as const, qty: l.qty, unit_price: l.unit_price })),
         "scan",
         saleTime(body.sale_date),
       );

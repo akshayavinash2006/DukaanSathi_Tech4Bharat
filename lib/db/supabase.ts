@@ -148,7 +148,14 @@ export class SupabaseStore implements Store {
     return this.all<Parameters<Store["addEvents"]>[0][number]>("stock_events", "shop_id", shopId, "ts");
   }
   async addEvents(e: Parameters<Store["addEvents"]>[0]) {
-    await this.insert("stock_events", e);
+    try {
+      await this.insert("stock_events", e);
+    } catch (err) {
+      // Before migration 0013 there's no unit_price column: still record the sale (valued at MRP).
+      if (!e.some((x) => x.unit_price != null) || !/unit_price/.test((err as Error).message)) throw err;
+      console.warn("stock_events.unit_price is missing; run supabase/migrations/0013_sale_prices.sql");
+      await this.insert("stock_events", e.map(({ unit_price: _p, ...rest }) => rest));
+    }
   }
 
   async addBill(b: Parameters<Store["addBill"]>[0]) {

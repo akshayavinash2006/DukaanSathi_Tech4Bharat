@@ -52,7 +52,7 @@ const JSON_SCHEMA = {
           raw_name: { type: "string", description: "Item name exactly as printed/written" },
           sku_id: { type: "string", description: "Best matching id from the catalog, omit if none fits" },
           qty_units: { type: "number", description: "Quantity in individual retail units (convert cases/boxes/dozens)" },
-          unit_cost: { type: "number", description: "Cost per retail unit to the shop, after scheme/discount" },
+          unit_cost: { type: "number", description: "Price per retail unit after scheme/discount: what the shop paid on a supplier bill, or what the customer paid on a sale bill. Divide a line total by the quantity." },
           mrp: { type: "number" },
           expiry: { type: "string", description: "YYYY-MM-DD; for MM/YY use the last day of that month. If only MFG date + 'best before N months' is shown, compute it." },
           category: { type: "string", enum: CATEGORIES },

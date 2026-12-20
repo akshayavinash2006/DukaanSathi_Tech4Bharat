@@ -142,6 +142,11 @@ export interface StockEvent {
   qty: number;
   source: "seed" | "web" | "whatsapp" | "scan" | "upi";
   ts: string;
+  /**
+   * What the customer paid per unit, when known (a scanned sale bill; migration 0013). Unset
+   * otherwise, and left out of inserts then, so events save before the migration is run.
+   */
+  unit_price?: number | null;
 }
 
 export interface Bill {

@@ -185,6 +185,8 @@ export interface StockEventInput {
   sku_id?: string | null;
   type: StockEventType;
   qty?: number | null;
+  /** Sales only: the price per unit on the customer's bill. */
+  unit_price?: number | null;
 }
 
 export interface RecordedEvent {
@@ -233,7 +235,8 @@ export async function recordStockEvents(
     }
     const confidence = it.sku_id && sku ? "high" : res?.confidence ?? "low";
     if (sku && confidence !== "low") {
-      events.push({ id: uid("ev"), shop_id: shopId, sku_id: sku.id, type: it.type, qty, source, ts: now.toISOString() });
+      const price = it.type === "sale" && it.unit_price != null && Number.isFinite(it.unit_price) && it.unit_price > 0 ? round(it.unit_price) : null;
+      events.push({ id: uid("ev"), shop_id: shopId, sku_id: sku.id, type: it.type, qty, source, ts: now.toISOString(), ...(price !== null && { unit_price: price }) });
     }
     out.push({
       input: it.name,

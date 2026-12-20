@@ -1,6 +1,9 @@
 import { vi, describe, it, expect } from "vitest";
 vi.mock("server-only", () => ({}));
+import { MemoryStore } from "@/lib/db/memory";
+import { recordStockEvents } from "@/lib/ingest";
 import { summarizeSales } from "@/lib/sales";
+import { generateSeed } from "@/lib/seed";
 import type { MarketDeal, StockEvent } from "@/lib/types";
 
 const NOW = new Date("2026-12-20T10:00:00Z");
@@ -38,5 +41,31 @@ describe("summarizeSales", () => {
     );
     expect(s.total).toBe(0);
     expect(s.units).toBe(0);
+  });
+});
+
+describe("summarizeSales with bill prices", () => {
+  it("uses the scanned bill's price, and MRP when a sale has none", () => {
+    const s = summarizeSales(
+      [ev({ qty: 3, source: "scan", unit_price: 12 }), ev({ qty: 2, source: "scan" }), ev({ qty: 1, source: "web", unit_price: null })],
+      [], "me", skus, NOW,
+    );
+    expect(s.by.bill).toEqual({ value: 3 * 12 + 2 * 14, units: 5 });
+    expect(s.by.counter).toEqual({ value: 14, units: 1 });
+  });
+});
+
+describe("recording a scanned sale", () => {
+  it("keeps the bill price on sales only", async () => {
+    const store = new MemoryStore();
+    await store.resetDemo(generateSeed(NOW));
+    await recordStockEvents(store, "shop-lakshmi", [
+      { name: "Tata Salt", sku_id: "tata-salt-1kg", type: "sale", qty: 2, unit_price: 26.5 },
+      { name: "Tata Salt", sku_id: "tata-salt-1kg", type: "sale", qty: 1, unit_price: 0 },
+      { name: "Tata Salt", sku_id: "tata-salt-1kg", type: "writeoff", qty: 1, unit_price: 20 },
+    ], "scan", NOW);
+    const mine = (await store.listEvents("shop-lakshmi")).filter((e) => e.ts === NOW.toISOString());
+    expect(mine.map((e) => [e.type, e.qty, e.unit_price])).toEqual([["sale", 2, 26.5], ["sale", 1, undefined], ["writeoff", 1, undefined]]);
+    expect(mine.every((e) => e.unit_price !== null)).toBe(true);
   });
 });

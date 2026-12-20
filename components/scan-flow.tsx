@@ -143,7 +143,7 @@ export function ScanFlow({ aiEnabled, lang: L = "en" }: { aiEnabled: boolean; la
         const r = await api<{ result: { recorded: number } }>("/api/scan/commit", { body: { kind: "shelf", counts } });
         setSaved(t("shelfSaved", L, { n: r.result.recorded }));
       } else if (direction === "sale") {
-        const payload = lines.filter((l) => l.include && l.mode === "match" && l.sku_id).map((l) => ({ sku_id: l.sku_id!, raw_name: l.raw_name, qty: l.qty }));
+        const payload = lines.filter((l) => l.include && l.mode === "match" && l.sku_id).map((l) => ({ sku_id: l.sku_id!, raw_name: l.raw_name, qty: l.qty, unit_price: l.unit_cost && l.unit_cost > 0 ? l.unit_cost : null }));
         const r = await api<{ result: { recorded: number; units: number } }>("/api/scan/commit", { body: { kind: "sale", sale_date: date, lines: payload } });
         setSaved(t("saleSaved", L, { u: r.result.units, n: r.result.recorded }));
       } else {
