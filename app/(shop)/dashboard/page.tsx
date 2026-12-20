@@ -4,11 +4,12 @@ import Link from "next/link";
 import { CreateDraftButton } from "@/components/actions";
 import { CountUp } from "@/components/count-up";
 import { GettingStarted } from "@/components/getting-started";
-import { Card, BudgetMeter, Empty, SectionTitle } from "@/components/ui";
+import { Card, BudgetMeter, Empty, SalesMeter, SectionTitle } from "@/components/ui";
 import { briefMarket, composeBrief } from "@/lib/brief";
 import { getStore } from "@/lib/db";
 import { t, tn } from "@/lib/i18n";
 import { loadMarket, type MarketView } from "@/lib/marketplace";
+import { loadWeeklySales } from "@/lib/sales";
 import { requireShop } from "@/lib/session";
 import { buildSnapshot } from "@/lib/snapshot";
 import type { Lang } from "@/lib/types";
@@ -34,6 +35,7 @@ export default async function Dashboard() {
   if (snap.is_empty) return <GettingStarted shop={shop} />;
   const L = shop.language;
   const m = snap.metrics;
+  const sales = await loadWeeklySales(store, shop.id, snap.skuMap, snap.now);
   const fest = snap.festivals.find((f) => f.days_away <= 14);
   const short = snap.inventory
     .filter((r) => r.status === "out" || r.status === "low")
@@ -140,6 +142,9 @@ export default async function Dashboard() {
       {/* Budget */}
       <Card delay={140}>
         <BudgetMeter budget={snap.budget} pending={pendingTotal} lang={L} />
+        <div className="mt-4 border-t-2 border-dashed border-line pt-4">
+          <SalesMeter sales={sales} lang={L} />
+        </div>
         <Link href="/khata" className="well mt-3 flex items-center gap-3 rounded-md px-3 py-2.5 transition-colors hover:bg-brand-soft">
           <BookOpen className="h-4 w-4 shrink-0 text-ink-2" />
           <span className="min-w-0 flex-1 truncate text-sm">

@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, CircleAlert } from "lucide-react";
 import type { BudgetView } from "@/lib/guardrails";
+import { SALE_CHANNELS, type SaleChannel, type SalesSummary } from "@/lib/sales";
 import { t } from "@/lib/i18n";
 import type { Lang } from "@/lib/types";
 import { cn, inr } from "@/lib/util";
@@ -133,6 +134,59 @@ export function BudgetMeter({ budget, pending = 0, lang = "en" }: { budget: Budg
         <Legend color="bg-series-2" label={t("khataReserve", lang)} value={reserve} />
         <Legend color="bg-track" label={t("left", lang)} value={left} />
       </div>
+    </div>
+  );
+}
+
+const SALE_COLOR: Record<SaleChannel, string> = {
+  counter: "bg-series-1",
+  chat: "bg-good",
+  bill: "bg-warning",
+  upi: "bg-navy",
+  market: "bg-series-2",
+};
+
+/** This week's logged sales as one stacked bar, split by where each sale came from. */
+export function SalesMeter({ sales, lang = "en" }: { sales: SalesSummary; lang?: Lang }) {
+  const total = Math.max(1, sales.total);
+  const parts = SALE_CHANNELS.filter((c) => sales.by[c].value > 0);
+  return (
+    <div>
+      <div className="flex items-end justify-between">
+        <div>
+          <div className="mono text-[10.5px] text-ink-3">{t("salesThisWeek", lang)}</div>
+          <div className="tabular font-display text-4xl">
+            <CountUp value={sales.total} prefix="₹" />
+          </div>
+        </div>
+        {sales.units > 0 && <div className="tabular pb-1 text-xs text-ink-3">{t("salesUnits", lang, { n: sales.units })}</div>}
+      </div>
+      <div
+        className="mt-3 flex h-4 w-full gap-[2px] overflow-hidden border-2 border-ink bg-track"
+        role="img"
+        aria-label={parts.map((c) => `${t(`src_${c}` as const, lang)} ${inr(sales.by[c].value)}`).join(", ") || t("salesEmpty", lang)}
+      >
+        {parts.map((c, i) => (
+          <div
+            key={c}
+            className={cn("bar-grow h-full", SALE_COLOR[c])}
+            style={{ width: `${(sales.by[c].value / total) * 100}%`, ["--d" as string]: `${i * 150}ms` }}
+            title={`${t(`src_${c}` as const, lang)}: ${inr(sales.by[c].value)}`}
+          />
+        ))}
+      </div>
+      {parts.length > 0 ? (
+        <>
+          <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
+            {parts.map((c) => (
+              <Legend key={c} color={SALE_COLOR[c]} label={t(`src_${c}` as const, lang)} value={sales.by[c].value} />
+            ))}
+          </div>
+          <p className="mt-2 text-[11px] text-ink-3">{t("salesNote", lang)}</p>
+        </>
+      ) : (
+        <p className="mt-2.5 text-xs text-ink-3">{t("salesEmpty", lang)}</p>
+      )}
     </div>
   );
 }
