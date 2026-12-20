@@ -3,7 +3,8 @@ import { PublicError } from "../errors";
 import { GoogleGenAI, ThinkingLevel, type GenerateContentParameters, type GenerateContentResponse, type Part, type ThinkingConfig } from "@google/genai";
 import type { z } from "zod";
 
-let client: GoogleGenAI | null = null;
+let vertexClient: GoogleGenAI | null = null;
+const keyClients = new Map<string, GoogleGenAI>();
 
 /**
  * Vertex AI (GOOGLE_CLOUD_PROJECT set) keeps prompts in a chosen Google Cloud region, India's
@@ -23,15 +24,30 @@ export function liveConfigured(): boolean {
   return !!process.env.GEMINI_API_KEY && process.env.GEMINI_LIVE !== "false";
 }
 
-export function geminiConfigured(): boolean {
-  return !!process.env.GEMINI_API_KEY || !!process.env.GOOGLE_CLOUD_PROJECT;
+/**
+ * Gemini API keys, tried in order: GEMINI_API_KEY first, then the comma-separated
+ * GEMINI_API_KEYS. When one key's quota runs out, calls move on to the next. Rate limits
+ * are counted per Google Cloud project, so keys only add quota when each comes from a
+ * different project.
+ */
+export function apiKeys(): string[] {
+  const all = [process.env.GEMINI_API_KEY, ...(process.env.GEMINI_API_KEYS ?? "").split(",")].map((k) => k?.trim() ?? "");
+  return [...new Set(all.filter(Boolean))];
 }
 
-export function gemini(): GoogleGenAI {
+export function geminiConfigured(): boolean {
+  return apiKeys().length > 0 || !!process.env.GOOGLE_CLOUD_PROJECT;
+}
+
+/** The client for one API key (the first by default), or the Vertex AI client when that's configured. */
+export function gemini(key?: string): GoogleGenAI {
   const vertex = vertexConfig();
-  if (!vertex && !process.env.GEMINI_API_KEY) throw new PublicError("AI isn't set up on this server (GEMINI_API_KEY is missing).");
-  client ??= new GoogleGenAI(vertex ?? { apiKey: process.env.GEMINI_API_KEY });
-  return client;
+  if (vertex) return (vertexClient ??= new GoogleGenAI(vertex));
+  const k = key ?? apiKeys()[0];
+  if (!k) throw new PublicError("AI isn't set up on this server (GEMINI_API_KEY is missing).");
+  let c = keyClients.get(k);
+  if (!c) keyClients.set(k, (c = new GoogleGenAI({ apiKey: k })));
+  return c;
 }
 
 /** Override with GEMINI_MODEL (any model your key lists for generateContent on the v1 API). */
@@ -43,20 +59,35 @@ const FALLBACKS = (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-3.7-flash,gemin
   .map((m) => m.trim())
   .filter(Boolean);
 
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 function transient(e: unknown): boolean {
-  const msg = e instanceof Error ? e.message : String(e);
   return /\b(429|500|503|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand|not found|NOT_FOUND|timeout|timed out|aborted|ETIMEDOUT|ECONNRESET|fetch failed/i.test(
-    msg,
+    errText(e),
   );
+}
+
+/** This key's quota for this model is used up (the next key may still have some). */
+function quotaExhausted(e: unknown): boolean {
+  return /\b429\b|RESOURCE_EXHAUSTED|quota/i.test(errText(e));
+}
+
+/** The key itself was refused (wrong, expired or blocked). */
+function badKey(e: unknown): boolean {
+  return /API_KEY_INVALID|API key not valid|API key expired|PERMISSION_DENIED|\b403\b/i.test(errText(e));
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * generateContent with resilience: on overload/rate-limit, fall through the
- * model list and put the busy model on a one-minute cooldown, so later steps of
- * the same agent run go straight to a model that's answering. Errors that
- * aren't transient (bad request, auth) throw at once.
+ * generateContent with resilience, over every model and API key:
+ * - quota used up (429): that key rests for that model (a minute, or an hour for a daily
+ *   limit) and the next key is tried on the same model, then the next model;
+ * - key refused: with more than one key, that key rests for an hour and the next is tried;
+ * - model overloaded or unavailable: that model rests for a minute on every key and the
+ *   next model is tried.
+ * Rest times are kept per server instance, so later steps of the same agent run go straight to
+ * a model and key that are answering. Other errors (bad request) throw at once.
  */
 export async function generate(
   params: Omit<GenerateContentParameters, "model">,
@@ -66,19 +97,27 @@ export async function generate(
   modelList?: string[],
 ): Promise<GenerateContentResponse> {
   const now = Date.now();
-  const all = modelList?.length ? modelList : [MODEL, ...FALLBACKS.filter((m) => m !== MODEL)];
-  // Skip models that were overloaded in the last minute; if all are, try them anyway.
-  const fresh = all.filter((m) => (cooldown.get(m) ?? 0) < now);
-  const models = fresh.length ? fresh : all;
+  const models = modelList?.length ? modelList : [MODEL, ...FALLBACKS.filter((m) => m !== MODEL)];
+  // Vertex AI has no keys; with no key at all, gemini() throws the "not set up" error.
+  const keys: (string | undefined)[] = vertexConfig() || !apiKeys().length ? [undefined] : apiKeys();
+  const keyNo = (k: string | undefined) => keys.indexOf(k) + 1;
+  const resting = (model: string, key: string | undefined) =>
+    [`m:${model}`, `k:${key}`, `p:${model}|${key}`].some((c) => (cooldown.get(c) ?? 0) >= now);
+  const pairs = models.flatMap((model) => keys.map((key) => ({ model, key })));
+  // Skip what's resting; if everything is, try it all anyway.
+  const fresh = pairs.filter((p) => !resting(p.model, p.key));
+  const attempts = fresh.length ? fresh : pairs;
+  const skipModels = new Set<string>();
+  const skipKeys = new Set<string | undefined>();
   let last: unknown;
-  for (let i = 0; i < models.length; i++) {
-    const remaining = deadline - Date.now();
+  for (const { model, key } of attempts) {
+    if (skipModels.has(model) || skipKeys.has(key)) continue;
     // Gemini rejects request deadlines under 10s (400 INVALID_ARGUMENT), so don't start one.
-    if (remaining < MIN_CALL_MS) break;
+    if (deadline - Date.now() < MIN_CALL_MS) break;
     const call = (config: GenerateContentParameters["config"]) =>
-      gemini().models.generateContent({
+      gemini(key).models.generateContent({
         ...params,
-        model: models[i],
+        model,
         // A busy model can accept a request and then stall; cap each attempt.
         config: { ...config, httpOptions: { ...config?.httpOptions, timeout: Math.min(CALL_TIMEOUT_MS, deadline - Date.now()) } },
       });
@@ -88,28 +127,46 @@ export async function generate(
         res = await call(params.config);
       } catch (e) {
         // A model that doesn't support the requested thinking setting rejects it: ask again without it.
-        if (!params.config?.thinkingConfig || transient(e) || !/thinking/i.test(e instanceof Error ? e.message : String(e)) || deadline - Date.now() < MIN_CALL_MS) throw e;
+        if (!params.config?.thinkingConfig || transient(e) || !/thinking/i.test(errText(e)) || deadline - Date.now() < MIN_CALL_MS) throw e;
         const { thinkingConfig: _drop, ...rest } = params.config;
         res = await call(rest);
       }
-      cooldown.delete(models[i]);
+      cooldown.delete(`m:${model}`);
       return res;
     } catch (e) {
       last = e;
+      // Never log the key itself, only its position.
+      const where = `${model}${keys.length > 1 ? ` (key ${keyNo(key)})` : ""}`;
+      if (badKey(e) && keys.length > 1) {
+        cooldown.set(`k:${key}`, Date.now() + BAD_KEY_MS);
+        skipKeys.add(key);
+        console.warn(`Gemini key ${keyNo(key)} was refused; trying the next key`);
+        continue;
+      }
       if (!transient(e)) throw e;
-      cooldown.set(models[i], Date.now() + COOLDOWN_MS);
-      console.warn(`Gemini ${models[i]} failed (${e instanceof Error ? e.message.slice(0, 80) : e}); trying next`);
-      if (i < models.length - 1) await sleep(300);
+      if (quotaExhausted(e)) {
+        cooldown.set(`p:${model}|${key}`, Date.now() + (/per ?day/i.test(errText(e)) ? DAILY_COOLDOWN_MS : COOLDOWN_MS));
+        console.warn(`Gemini ${where} is out of quota; trying the next ${keys.length > 1 ? "key or model" : "model"}`);
+        continue;
+      }
+      cooldown.set(`m:${model}`, Date.now() + COOLDOWN_MS);
+      skipModels.add(model);
+      console.warn(`Gemini ${where} failed (${errText(e).slice(0, 80)}); trying next`);
+      await sleep(300);
     }
   }
   // Provider detail goes to the server log only; owners get a plain message.
-  console.error("Gemini: all models failed", last instanceof Error ? last.message.slice(0, 300) : last);
+  console.error("Gemini: all models failed", errText(last).slice(0, 300));
   throw new PublicError("The AI service is busy right now. Please try again in a minute.");
 }
 
 const COOLDOWN_MS = 60_000;
+/** A daily free-tier limit resets at midnight Pacific; check back hourly rather than track the clock. */
+const DAILY_COOLDOWN_MS = 60 * 60_000;
+const BAD_KEY_MS = 60 * 60_000;
 const MIN_CALL_MS = 10_000;
 const CALL_TIMEOUT_MS = Math.max(MIN_CALL_MS, Number(process.env.GEMINI_TIMEOUT_MS) || 20_000);
+/** Rest-until times: "m:<model>" for every key, "k:<key>" for every model, "p:<model>|<key>" for one pair. */
 const cooldown = new Map<string, number>();
 
 /**

@@ -290,7 +290,7 @@ With no keys set, the app runs on an in-memory store seeded with three demo Kora
 
    | Variable | Notes |
    |---|---|
-   | `GEMINI_API_KEY` | optionally `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS` |
+   | `GEMINI_API_KEY` | optionally `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`, and `GEMINI_API_KEYS` (more keys, comma-separated, each from a different Google Cloud project, used in turn when one runs out of quota) |
    | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | server-only; never prefix with `NEXT_PUBLIC_` |
    | `SESSION_SECRET` | long random string; signs login cookies |
    | `CRON_SECRET` | long random string; Vercel Cron sends it automatically. Protects the morning brief and the retention job |
