@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import { pick } from "@/lib/lang";
 import type { Lang } from "@/lib/types";
+import { MAPS_LINK, safeMapsHref } from "@/lib/maps-link";
 import { cn } from "@/lib/util";
 import dynamic from "next/dynamic";
 import type { WaRow } from "@/lib/wa-reply";
@@ -41,11 +42,13 @@ export interface VoiceOptions {
   live: boolean;
 }
 
+const INLINE = new RegExp(`(${MAPS_LINK.source}|\\*\\*[^*]+\\*\\*|\\*[^*\\s][^*]*\\*)`, "g");
+
 /** Bold (**x** or *x*) and Google Maps links inside a line, as React nodes. Never injects HTML. */
 function inline(s: string): React.ReactNode[] {
-  return s.split(/(https:\/\/www\.google\.com\/maps\/\S+|\*\*[^*]+\*\*|\*[^*\s][^*]*\*)/g).map((part, i) =>
-    part.startsWith("https://www.google.com/maps/") ? (
-      <a key={i} href={part} target="_blank" rel="noreferrer" className="font-semibold text-brand underline">
+  return s.split(INLINE).map((part, i) =>
+    part.search(MAPS_LINK) === 0 ? (
+      <a key={i} href={safeMapsHref(part)} target="_blank" rel="noreferrer" className="font-semibold text-brand underline">
         Google Maps
       </a>
     ) : /^\*\*[^*]+\*\*$/.test(part) || /^\*[^*\s][^*]*\*$/.test(part) ? <strong key={i}>{part.replace(/^\*+|\*+$/g, "")}</strong> : part,
