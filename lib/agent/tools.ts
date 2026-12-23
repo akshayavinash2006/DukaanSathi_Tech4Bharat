@@ -460,7 +460,7 @@ const handlers: Record<string, Handler> = {
         .filter((d) => d.status === "accepted")
         .slice(0, 5)
         .map((d) => ({ code: shortCode(d.id), item: d.name, qty: d.qty, role: d.buyer_shop_id === s.shop.id ? "bought" : "sold", vehicle: d.transport?.status === "booked" ? d.transport.vehicle : null })),
-      how_to_act: "The owner acts by tapping the buttons shown under your reply on WhatsApp, or in the app's Market screen. You can't request, accept or decline.",
+      how_to_act: "The owner acts by tapping the buttons shown under your reply, or in the app's Market screen. You can't request, accept or decline.",
       actions: [
         ...m.incoming.map((d) => ({ id: `DEAL ${shortCode(d.id)}`, title: `Review ${d.qty} ${d.name}`, description: `${m.shopNames.get(d.buyer_shop_id) ?? ""} · ${inr(d.total)}` })),
         ...recs.map((r) => ({ id: `PICK ${shortCode(r.listing.id)}`, title: `${r.listing.name} ${inr(r.listing.unit_price)}`, description: `${r.seller_name} · save ${inr(r.saving)}` })),
@@ -485,7 +485,7 @@ const handlers: Record<string, Handler> = {
         nearby_shops_that_sell_it_faster: x.likely_buyers.slice(0, 3),
       })),
       already_listed: m.myListings.filter((l) => l.status === "active").map((l) => ({ item: l.name, qty_left: l.qty_available, price: l.unit_price })),
-      how_to_act: "The owner lists an item by tapping it under your reply on WhatsApp, or from the app's Market screen. You can't publish listings.",
+      how_to_act: "The owner lists an item by tapping it under your reply, or from the app's Market screen. You can't publish listings.",
       actions: m.suggestions.slice(0, 8).map((x) => ({ id: `SELLPICK ${itemCode(x.sku_id)}`, title: `List ${x.name}`, description: `${x.qty} spare · ${x.why}` })),
     };
   },

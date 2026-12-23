@@ -112,7 +112,7 @@ export interface AgentOutput {
   steps: AgentStep[];
   orderIds: string[];
   usedModel: boolean;
-  /** Buttons for the owner from the tools used (WhatsApp shows them under the reply). */
+  /** Buttons for the owner from the tools used (every channel shows them under the reply). */
   actions: WaRow[];
 }
 

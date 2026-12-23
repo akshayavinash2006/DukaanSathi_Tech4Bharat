@@ -54,6 +54,8 @@ export interface Command {
 
 export interface CommandContext {
   verifiedOwner: boolean;
+  /** Tapped in the app's chat: leave out wording that only fits WhatsApp or Telegram. */
+  inApp?: boolean;
   now?: Date;
   fetchImpl?: typeof fetch;
   /** Tell the other shop. Best effort; injected so tests don't need Twilio. */
@@ -158,8 +160,9 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { timeZo
 const b = (id: string, title: string): WaButton => ({ id, title });
 export const menuButtons = (l: Lang): WaButton[] => [b("DEALS", "Market"), b("MYDEALS", say(l, "My deals", "Mere deals")), b("SELLMENU", say(l, "Sell stock", "Maal bechein"))];
 
-export function menuReply(shop: Shop): WaReply {
+export function menuReply(shop: Shop, inApp = false): WaReply {
   const l = { hi: shop.language === "hi" };
+  if (inApp) return { text: say(l, "What would you like to do?", "Kya karna hai?"), buttons: menuButtons(l) };
   return {
     text: say(
       l,
@@ -376,7 +379,7 @@ async function run(store: Store, shop: Shop, cmd: Command, ctx: CommandContext, 
 
   switch (cmd.verb) {
     case "MENU":
-      return menuReply(shop);
+      return menuReply(shop, ctx.inApp);
 
     case "TOGETHER": {
       const off = marketOff();
@@ -461,8 +464,8 @@ async function run(store: Store, shop: Shop, cmd: Command, ctx: CommandContext, 
       return {
         text: say(
           l,
-          `Requested ${d.qty} × ${d.name} (${inr(d.total)}) from ${x.seller_name}. Deal ${shortCode(d.id)}. I'll message you when they reply.`,
-          `${x.seller_name} se ${d.qty} × ${d.name} (${inr(d.total)}) maanga. Deal ${shortCode(d.id)}. Jawab aate hi bataunga.`,
+          `Requested ${d.qty} × ${d.name} (${inr(d.total)}) from ${x.seller_name}. Deal ${shortCode(d.id)}. ${ctx.inApp ? "Their answer will show in Market." : "I'll message you when they reply."}`,
+          `${x.seller_name} se ${d.qty} × ${d.name} (${inr(d.total)}) maanga. Deal ${shortCode(d.id)}. ${ctx.inApp ? "Jawab Market mein dikhega." : "Jawab aate hi bataunga."}`,
         ),
         buttons: dealButtons(d, shop.id, l),
       };

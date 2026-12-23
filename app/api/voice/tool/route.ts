@@ -39,7 +39,7 @@ export async function POST(req: Request) {
       output: "",
       created_at: now.toISOString(),
     });
-    return Response.json({ result: result && typeof result === "object" && !Array.isArray(result) ? result : { result }, orderIds: ctx.createdOrderIds });
+    return Response.json({ result: result && typeof result === "object" && !Array.isArray(result) ? result : { result }, orderIds: ctx.createdOrderIds, actions: ctx.actions ?? [] });
   } catch (e) {
     return errorResponse(e);
   }

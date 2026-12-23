@@ -16,7 +16,7 @@ import { NOTICE_VERSION, needsNoticeConsent } from "./privacy";
 import type { Shop } from "./types";
 import { inr, istDate, round, truncate } from "./util";
 import { rateLimited } from "./rate-limit";
-import { parseCommand, runCommand } from "./wa-commands";
+import { parseCommand, runCommand, type CommandContext } from "./wa-commands";
 import { notifyPledge } from "./joint-notify";
 import type { WaReply, WaRow } from "./wa-reply";
 
@@ -82,6 +82,15 @@ function aiLimited(msg: Inbound): boolean {
   return rateLimited(`bot-ai:${who}`, 6, 60_000) || rateLimited(`bot-ai-day:${who}`, 60, 24 * 60 * 60_000);
 }
 
+/** How a command tells the other shop (their Telegram or WhatsApp). Also used by the app's chat buttons. */
+export function commandNotify(store: Store): Required<NonNullable<CommandContext["notify"]>> {
+  return {
+    deal: (d, e) => notifyDeal(store, d, e),
+    transport: (d, b, e) => notifyTransport(store, d, b, e),
+    pledge: (p, from, sku, qty) => notifyPledge(store, p, from, sku, qty),
+  };
+}
+
 /** Handles one WhatsApp or Telegram message (typed, or a button/list tap) and returns the reply. */
 export async function handleInbound(store: Store, shop: Shop, msg: Inbound): Promise<WaReply> {
   const hi = shop.language === "hi";
@@ -96,11 +105,7 @@ export async function handleInbound(store: Store, shop: Shop, msg: Inbound): Pro
   if (cmd) {
     return runCommand(store, shop, cmd, {
       verifiedOwner: msg.verifiedOwner,
-      notify: {
-        deal: (d, e) => notifyDeal(store, d, e),
-        transport: (d, b, e) => notifyTransport(store, d, b, e),
-        pledge: (p, from, sku, qty) => notifyPledge(store, p, from, sku, qty),
-      },
+      notify: commandNotify(store),
     });
   }
 

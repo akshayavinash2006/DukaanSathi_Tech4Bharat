@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import type { Lang } from "@/lib/types";
 import { cn } from "@/lib/util";
+import type { WaRow } from "@/lib/wa-reply";
 
 // Live voice conversation with Saathi (Gemini Live API). The browser streams the microphone to
 // Google with a one-time token from /api/voice/live-token and plays the spoken answer.
@@ -57,6 +58,8 @@ export interface LiveTurn {
   heard: string;
   said: string;
   orderIds: string[];
+  /** Buttons from the tools used in this turn. */
+  actions: WaRow[];
 }
 
 type Phase = "connecting" | "listening" | "speaking" | "error";
@@ -81,7 +84,7 @@ export function VoiceLive({ lang, onTurn, onClose }: { lang: Lang; onTurn: (t: L
     const timers: ReturnType<typeof setTimeout>[] = [];
     let lastActivity = Date.now();
     let liveSession = "";
-    const turn: LiveTurn = { heard: "", said: "", orderIds: [] };
+    const turn: LiveTurn = { heard: "", said: "", orderIds: [], actions: [] };
 
     const stopPlayback = () => {
       for (const src of playing) src.stop();
@@ -115,6 +118,7 @@ export function VoiceLive({ lang, onTurn, onClose }: { lang: Lang; onTurn: (t: L
       turn.heard = "";
       turn.said = "";
       turn.orderIds = [];
+      turn.actions = [];
       setCaption({ heard: "", said: "" });
     };
 
@@ -146,6 +150,8 @@ export function VoiceLive({ lang, onTurn, onClose }: { lang: Lang; onTurn: (t: L
           const data = await res.json().catch(() => ({}));
           response = res.ok ? data.result : { error: data.error ?? "Tool failed" };
           if (Array.isArray(data.orderIds)) turn.orderIds.push(...data.orderIds);
+          // Like the chat agent: the last tool with buttons wins.
+          if (Array.isArray(data.actions) && data.actions.length) turn.actions = data.actions;
         } catch {
           response = { error: "Tool failed" };
         }

@@ -8,6 +8,8 @@ import { pick } from "@/lib/lang";
 import type { Lang } from "@/lib/types";
 import { cn } from "@/lib/util";
 import dynamic from "next/dynamic";
+import type { WaRow } from "@/lib/wa-reply";
+import { ReplyActions } from "./reply-actions";
 import type { LiveTurn } from "./voice-live";
 
 // The live talk panel carries the Gemini SDK: load it only when the owner taps Talk.
@@ -24,6 +26,10 @@ interface Msg {
   raw?: string;
   /** A local error bubble: shown, never sent back to the model as something it said. */
   error?: boolean;
+  /** Buttons under this reply. Each id is a command run by /api/command, never by the AI. */
+  actions?: WaRow[];
+  /** A button tap or its result: shown, never sent to the model (it can hold a pickup OTP). */
+  tap?: boolean;
   /** Language to speak this reply in. */
   lang?: Lang;
 }
@@ -35,10 +41,14 @@ export interface VoiceOptions {
   live: boolean;
 }
 
-/** Bold (**x** or *x*) inside a line, as React nodes. Never injects HTML. */
+/** Bold (**x** or *x*) and Google Maps links inside a line, as React nodes. Never injects HTML. */
 function inline(s: string): React.ReactNode[] {
-  return s.split(/(\*\*[^*]+\*\*|\*[^*\s][^*]*\*)/g).map((part, i) =>
-    /^\*\*[^*]+\*\*$/.test(part) || /^\*[^*\s][^*]*\*$/.test(part) ? <strong key={i}>{part.replace(/^\*+|\*+$/g, "")}</strong> : part,
+  return s.split(/(https:\/\/www\.google\.com\/maps\/\S+|\*\*[^*]+\*\*|\*[^*\s][^*]*\*)/g).map((part, i) =>
+    part.startsWith("https://www.google.com/maps/") ? (
+      <a key={i} href={part} target="_blank" rel="noreferrer" className="font-semibold text-brand underline">
+        Google Maps
+      </a>
+    ) : /^\*\*[^*]+\*\*$/.test(part) || /^\*[^*\s][^*]*\*$/.test(part) ? <strong key={i}>{part.replace(/^\*+|\*+$/g, "")}</strong> : part,
   );
 }
 
@@ -108,6 +118,8 @@ export function Chat({ suggestions, aiEnabled, shopId, lang, voice }: { suggesti
     }
   }, [msgs, storeKey]);
   const [busy, setBusy] = useState(false);
+  // Set at once on a tap, so a quick double tap can't run a command twice.
+  const tapping = useRef(false);
   const [recording, setRecording] = useState(false);
   const [live, setLive] = useState(false);
   const [playing, setPlaying] = useState<number | null>(null);
@@ -139,7 +151,7 @@ export function Chat({ suggestions, aiEnabled, shopId, lang, voice }: { suggesti
     setMsgs((m) => [
       ...m,
       ...(turn.heard.trim() ? [{ role: "user" as const, text: `🎙️ ${turn.heard.trim()}` }] : []),
-      ...(turn.said.trim() ? [{ role: "assistant" as const, text: turn.said.trim(), orderIds: turn.orderIds }] : []),
+      ...(turn.said.trim() ? [{ role: "assistant" as const, text: turn.said.trim(), orderIds: turn.orderIds, actions: turn.actions }] : []),
     ]);
   }
   const recRef = useRef<MediaRecorder | null>(null);
@@ -153,7 +165,7 @@ export function Chat({ suggestions, aiEnabled, shopId, lang, voice }: { suggesti
   async function send(text: string, audio?: { base64: string; mimeType: string }) {
     if (busy || (!text.trim() && !audio)) return;
     const history = msgs
-      .filter((m) => !m.error)
+      .filter((m) => !m.error && !m.tap)
       .slice(-8)
       .map((m) => ({ role: m.role, text: m.raw ?? m.text, sig: m.sig }));
     setMsgs((m) => [...m, { role: "user", text: audio ? "🎤 Voice note" : text }]);
@@ -165,7 +177,7 @@ export function Chat({ suggestions, aiEnabled, shopId, lang, voice }: { suggesti
       const data = await res.json().catch(() => ({ error: res.status === 504 ? "That took too long. Please try again." : "Something went wrong. Please try again." }));
       if (!res.ok) throw new Error(data.error ?? "Something went wrong");
       const heard: string | null = data.heard ?? null;
-      const reply: Msg = { role: "assistant", text: data.text, sig: data.sig, steps: data.steps, orderIds: data.orderIds, lang: data.lang };
+      const reply: Msg = { role: "assistant", text: data.text, sig: data.sig, steps: data.steps, orderIds: data.orderIds, actions: data.actions, lang: data.lang };
       let index = 0;
       setMsgs((m) => {
         // For a voice note, keep what was heard as the user's turn, so later questions have context.
@@ -178,6 +190,25 @@ export function Chat({ suggestions, aiEnabled, shopId, lang, voice }: { suggesti
     } catch (e) {
       setMsgs((m) => [...m, { role: "assistant", text: `⚠️ ${(e as Error).message}`, error: true }]);
     } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Runs a tapped button. Works during live Talk too. */
+  async function tap(a: WaRow) {
+    if (tapping.current) return;
+    tapping.current = true;
+    setBusy(true);
+    setMsgs((m) => [...m, { role: "user", text: a.title, tap: true }]);
+    try {
+      const res = await fetch("/api/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command: a.id }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Something went wrong. Please try again.");
+      setMsgs((m) => [...m, { role: "assistant", text: data.text, actions: data.actions, tap: true }]);
+    } catch (e) {
+      setMsgs((m) => [...m, { role: "assistant", text: `⚠️ ${(e as Error).message}`, error: true }]);
+    } finally {
+      tapping.current = false;
       setBusy(false);
     }
   }
@@ -269,6 +300,7 @@ export function Chat({ suggestions, aiEnabled, shopId, lang, voice }: { suggesti
                   {pick(lang, { en: "Review draft order →", hi: "ड्राफ्ट ऑर्डर देखें →", kn: "ಡ್ರಾಫ್ಟ್ ಆರ್ಡರ್ ನೋಡಿ →", ta: "டிராஃப்ட் ஆர்டரைப் பாருங்கள் →", te: "డ్రాఫ్ట్ ఆర్డర్ చూడండి →" })}
                 </Link>
               )}
+              {m.role === "assistant" && m.actions && m.actions.length > 0 && <ReplyActions actions={m.actions} disabled={busy || recording} onTap={tap} />}
             </div>
           </div>
         ))}
